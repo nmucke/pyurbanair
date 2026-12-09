@@ -511,3 +511,173 @@ def test_lora_preset_skips_the_geometry_projections() -> None:
             and all(k == 1 for k in module.kernel_size)
         ), f"{name} is a 1x1x1 Conv3d and must not be LoRA-adapted"
     assert not [t for t in targets if "geom" in t]
+
+
+# --------------------------------------------------------------------------- #
+# Unfolded spatial geom_feats: zero-copy sharing and exact parity with folded.
+# --------------------------------------------------------------------------- #
+
+
+def _activate_all_branch_paths(m: TadpoleTimeStepper) -> None:
+    """Make every zero-init branch/skip/decoder projection non-zero so any
+    misalignment or gradient bug shows up immediately."""
+    with torch.no_grad():
+        for name, p in m.named_parameters():
+            if any(
+                k in name
+                for k in (
+                    "geom_proj",
+                    "geom_latent_proj",
+                    "geom_film",
+                    "scales",
+                    "skip_mixing",
+                    "final_layer.out_proj",
+                    "seqmodel.out_proj",
+                )
+            ):
+                torch.nn.init.normal_(p, std=0.05)
+
+
+@pytest.mark.parametrize("spatial_mode", ["global", "halo", "local"])
+@pytest.mark.parametrize("batch_size", [1, 2])
+@pytest.mark.parametrize("max_internal_batchsize", [None, 1, 2])
+@pytest.mark.parametrize("spatial_checkpoint", [False, True])
+def test_spatial_unfolded_geom_feats_matches_folded_reference(
+    spatial_mode: str,
+    batch_size: int,
+    max_internal_batchsize: int | None,
+    spatial_checkpoint: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Passing unfolded ``(B, F, ...)`` geometry-branch features into the
+    spatial runner must produce bit-identical outputs and gradients compared to
+    the legacy ``repeat_interleave(C)`` folded reference across batch sizes,
+    spatial modes, chunk limits, and checkpointing."""
+    torch.manual_seed(11)
+    grid = (16, 16, 16) if spatial_mode == "global" else (16, 16, 32)
+    kw: dict[str, Any] = dict(
+        spatial_mode=spatial_mode,
+        halo_size=16,
+        max_internal_batchsize=max_internal_batchsize,
+        spatial_checkpoint=spatial_checkpoint,
+        skip_mixing={"width": 4, "levels": [4, 8]},
+        subnetwork_cfg={"n_layers": 1, "hidden_size": 16, "num_heads": 2},
+    )
+    unfolded = _branch_stepper(**kw)
+    _activate_all_branch_paths(unfolded)
+    unfolded.requires_grad_(True)
+
+    folded = _branch_stepper(**kw)
+    folded.load_state_dict(unfolded.state_dict(), strict=True)
+    folded.requires_grad_(True)
+
+    orig_geom_kwargs = folded._geom_branch_kwargs
+
+    def _folded_geom_kwargs(
+        state: Any, geometry: Any, geom_features: Any
+    ) -> dict[str, Any]:
+        out = orig_geom_kwargs(state, geometry, geom_features)
+        if out:
+            out = dict(out)
+            out["geom_feats"] = [
+                f.repeat_interleave(folded.n_state_channels, dim=0)
+                for f in out["geom_feats"]
+            ]
+        return out
+
+    monkeypatch.setattr(folded, "_geom_branch_kwargs", _folded_geom_kwargs)
+
+    state, params, geom = _inputs(b=batch_size, grid=grid)
+    out_u = unfolded(state, params, geom)
+    out_f = folded(state, params, geom)
+    assert torch.equal(out_u, out_f)
+
+    w = torch.randn_like(out_u)
+    (out_u * w).mean().backward()
+    (out_f * w).mean().backward()
+
+    checked = 0
+    for (name, pu), (_, pf) in zip(
+        unfolded.named_parameters(), folded.named_parameters()
+    ):
+        if pf.grad is None:
+            assert pu.grad is None, name
+            continue
+        assert pu.grad is not None, name
+        if name.startswith("geometry_branch."):
+            # Backward through expand() sums the C copies per call before
+            # accumulating encoder+decoder, whereas repeat_interleave sums
+            # encoder+decoder before reducing C: same math (~7e-14 in fp64),
+            # 1-ULP sum order in fp32 (incl. near-zero bias grads before norm).
+            torch.testing.assert_close(pu.grad, pf.grad, rtol=1e-5, atol=1e-6)
+        else:
+            assert torch.equal(pu.grad, pf.grad), name
+        checked += int(pf.grad.abs().sum() > 0)
+    assert checked > 20
+
+
+def test_spatial_geom_feats_unfolded_storage_and_decode_compat() -> None:
+    """In spatial mode ``_geom_branch_kwargs`` returns unfolded ``(B, F, ...)``
+    features without copying; in global mode with ``max_internal_batchsize=1``
+    encoder/decoder receive zero-copy views sharing storage with the cached
+    branch features; ``decode()`` accepts both unfolded and folded pyramids."""
+    from neural_surrogates.architectures._tadpole_spatial import (
+        _geom_patch,
+        regions_for,
+    )
+
+    torch.manual_seed(13)
+    m = _branch_stepper(
+        spatial_mode="global",
+        max_internal_batchsize=1,
+        skip_mixing={"width": 4, "levels": [4, 8]},
+        subnetwork=None,
+    ).eval()
+    _activate_all_branch_paths(m)
+    state, params, geom = _inputs(b=1, grid=(16, 16, 16))
+
+    with torch.no_grad():
+        cached = m._branch_features(geom, None, state)
+        assert cached is not None
+        branch_kw = m._geom_branch_kwargs(state, geom, None)
+        assert len(branch_kw["geom_feats"]) == 4
+        for feat, ref in zip(branch_kw["geom_feats"], cached):
+            assert feat.shape[0] == 1  # B, not B * C
+            assert feat.data_ptr() == ref.data_ptr()
+
+        seen_ptrs: list[list[int]] = []
+
+        def _record_geom(_mod: Any, _args: Any, kwargs: dict[str, Any]) -> None:
+            gf = kwargs.get("geom_feats")
+            if gf is not None:
+                seen_ptrs.append([t.data_ptr() for t in gf])
+
+        h_enc = m.dft.encoder.register_forward_pre_hook(_record_geom, with_kwargs=True)
+        h_dec = m.dft.decoder.register_forward_pre_hook(_record_geom, with_kwargs=True)
+        try:
+            _ = m(state, params, geom)
+        finally:
+            h_enc.remove()
+            h_dec.remove()
+
+        expected_ptrs = [t.data_ptr() for t in cached]
+        # 3 state channels * (1 encode + 1 decode) = 6 calls
+        assert len(seen_ptrs) == 6
+        for ptrs in seen_ptrs:
+            assert ptrs == expected_ptrs
+
+        # decode() works identically with unfolded (B, F, ...) and folded (B*C, F, ...)
+        latent, residuals = m.encode(state, geom)
+        unfolded_dec = m.decode(latent, residuals, branch_kw["geom_feats"])
+        folded_feats = [
+            f.repeat_interleave(m.n_state_channels, dim=0)
+            for f in branch_kw["geom_feats"]
+        ]
+        folded_dec = m.decode(latent, residuals, folded_feats)
+        assert torch.equal(unfolded_dec, folded_dec)
+
+        # Invalid geom_feats batch size fails loud.
+        regions = regions_for((16, 16, 16), "global", (16, 16, 16), 0)
+        bad_feats = [torch.zeros(2, 4, 16, 16, 16)] * 4
+        with pytest.raises(ValueError, match="does not match or divide"):
+            _geom_patch(bad_feats, ([0], 0, 1), regions, total_n=3)

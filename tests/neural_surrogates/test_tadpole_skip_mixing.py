@@ -155,3 +155,84 @@ def test_mixer_excludes_geometry_and_preserves_batch_alignment() -> None:
 def test_invalid_mixer_settings(options: dict) -> None:
     with pytest.raises(ValueError, match="skip_mixing"):
         TadpoleSkipMixing(2, 3, [4, 4, 4, 4], **options)
+
+
+def test_chunked_decode_skips_concat_on_unmixed_levels_and_matches_unchunked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When ``max_internal_batchsize`` chunks a region and ``skip_mixing`` only
+    adapts coarse levels (e.g. ``[4, 8]``), stride-1 and stride-2 skips are
+    never concatenated, while outputs and gradients match the unchunked path."""
+    import neural_surrogates.architectures._tadpole_spatial as spatial_mod
+
+    torch.manual_seed(23)
+    options: dict[str, Any] = dict(
+        encode_geometry=False,
+        geometry_branch={"width": 4},
+        skip_mixing={"width": 8, "levels": [4, 8]},
+    )
+    unchunked = _model("global", **options).double()
+    with torch.no_grad():
+        for name, p in unchunked.named_parameters():
+            if any(k in name for k in ("scales", "skip_mixing", "geom_proj")):
+                torch.nn.init.normal_(p, std=0.05)
+    unchunked.requires_grad_(True)
+
+    chunked = _model("global", **options).double()
+    chunked.load_state_dict(unchunked.state_dict(), strict=True)
+    chunked.requires_grad_(True)
+    chunked.dft.max_internal_batchsize = 1
+
+    grid = (16, 16, 16)
+    state = torch.randn(2, 2, *grid, dtype=torch.float64)
+    geom = torch.ones(2, *grid, dtype=torch.float64)
+    geom[:, 4:8, 3:7, 2:6] = 0.0
+
+    # Spy on torch.cat inside _tadpole_spatial during decode_spatial only.
+    real_cat = torch.cat
+    cat_spatial_shapes: list[tuple[int, ...]] = []
+    real_decode_spatial = spatial_mod.decode_spatial
+
+    def _spied_decode_spatial(*args: Any, **kwargs: Any) -> Any:
+        def _spied_cat(tensors: Any, *cat_args: Any, **cat_kwargs: Any) -> Any:
+            first = tensors[0]
+            if first.dim() == 5:
+                cat_spatial_shapes.append(tuple(first.shape[2:]))
+            return real_cat(tensors, *cat_args, **cat_kwargs)
+
+        monkeypatch.setattr(spatial_mod.torch, "cat", _spied_cat)
+        try:
+            return real_decode_spatial(*args, **kwargs)
+        finally:
+            monkeypatch.setattr(spatial_mod.torch, "cat", real_cat)
+
+    import neural_surrogates.architectures.tadpole_stepper as stepper_mod
+
+    monkeypatch.setattr(stepper_mod, "decode_spatial", _spied_decode_spatial)
+
+    out_ref = unchunked(state, None, geom)
+    cat_spatial_shapes.clear()
+    out_chunked = chunked(state, None, geom)
+
+    # Stride-1 (16,16,16) and stride-2 (8,8,8) skips must NOT be concatenated.
+    assert (16, 16, 16) not in cat_spatial_shapes
+    assert (8, 8, 8) not in cat_spatial_shapes
+    # Stride-4 (4,4,4) and stride-8 (2,2,2) skips ARE concatenated for mixing.
+    assert (4, 4, 4) in cat_spatial_shapes
+    assert (2, 2, 2) in cat_spatial_shapes
+
+    # Outputs and gradients match between chunked and unchunked.
+    torch.testing.assert_close(out_chunked, out_ref, rtol=1e-12, atol=1e-13)
+    w = torch.randn_like(out_ref)
+    (out_ref * w).sum().backward()
+    (out_chunked * w).sum().backward()
+    for (name, p_ref), (_, p_ch) in zip(
+        unchunked.named_parameters(), chunked.named_parameters()
+    ):
+        if p_ref.grad is None:
+            assert p_ch.grad is None, name
+            continue
+        assert p_ch.grad is not None, name
+        torch.testing.assert_close(
+            p_ch.grad, p_ref.grad, rtol=1e-10, atol=1e-12, msg=name
+        )

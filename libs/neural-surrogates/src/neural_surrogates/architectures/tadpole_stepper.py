@@ -668,21 +668,25 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
     ) -> dict:
         """``{}`` (no branch) or ``{"geom_feats": [...], "geom_cond": ...}``.
 
-        The features are computed once per call on the padded grid: the folded
-        pyramid for the encoder/decoder projections and the unfolded stride-16
-        level for the subnetwork's spatial FiLM.
+        The features are computed once per call on the padded grid: the
+        unfolded pyramid ``(B, F, ...)`` for the spatial path (which slices and
+        shares it across channels on demand), the crop-folded pyramid for the
+        legacy local path, and the unfolded stride-16 level for the
+        subnetwork's spatial FiLM.
         """
         if self.geometry_branch is None:
             return {}
         feats = self._branch_features(geometry, geom_features, state)
         if feats is None:  # pragma: no cover - defensive (branch is not None here)
             return {}
-        # Only the state channels are folded in branch mode
-        # (n_geometry_channels == 0), so the fold expands over C == n_state_channels.
+        # The spatial runner accepts unfolded (B, F, ...) features directly and
+        # slices/expands per call, avoiding a full-grid C-fold copy. Only the
+        # legacy local `self.dft(...)` path needs crop-folded features.
+        spatial = self.spatial_mode != "local" or self.skip_mixing is not None
         return {
             "geom_feats": (
-                [f.repeat_interleave(self.n_state_channels, dim=0) for f in feats]
-                if self.skip_mixing is not None
+                feats
+                if spatial
                 else self._fold_geom_feats(feats, self.n_state_channels)
             ),
             "geom_cond": feats[3],
@@ -851,12 +855,12 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
     ) -> torch.Tensor:
         """Decode folded latents (+ skip residuals) to folded crops.
 
-        ``geom_feats`` is the folded geometry-branch pyramid (what
+        ``geom_feats`` is the geometry-branch pyramid (what
         :meth:`_geom_branch_kwargs` returns); pass it in branch mode so the
         decoder's projections see the same conditioning :meth:`encode` used.
         In global/halo mode (or with skip mixing enabled) these features have
-        full padded grids and batch
-        ``B*Cin``, and the output is ``(B*Cin, 1, Dpad, Hpad, Wpad)``.
+        full padded grids with batch ``B`` (unfolded) or ``B*Cin`` (folded),
+        and the output is ``(B*Cin, 1, Dpad, Hpad, Wpad)``.
         """
         if self.spatial_mode != "local" or self.skip_mixing is not None:
             if not isinstance(residuals, SpatialResiduals):

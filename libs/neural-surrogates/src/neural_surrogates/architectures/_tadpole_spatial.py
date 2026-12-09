@@ -145,13 +145,57 @@ def _gather(t: torch.Tensor, call: Call, regions: list[Region], stride: int = 1)
     return (parts[0] if len(parts) == 1 else torch.cat(parts)).contiguous()
 
 
+def _gather_geom(
+    f: torch.Tensor,
+    call: Call,
+    regions: list[Region],
+    stride: int,
+    total_n: int,
+) -> torch.Tensor:
+    """Gather geometry-branch feature patches for ``call``.
+
+    Accepts either already-folded ``(B*C, F, ...)`` features or unfolded
+    ``(B, F, ...)`` features where ``total_n == B * C``. In the unfolded case,
+    a call whose slots all belong to one sample slices that sample once and
+    expands over the slot count without copying (zero allocation for a whole
+    global region).
+    """
+    if f.shape[0] == total_n:
+        return _gather(f, call, regions, stride)
+    if f.shape[0] <= 0 or total_n % f.shape[0] != 0:
+        raise ValueError(
+            f"geom_feats batch size {f.shape[0]} does not match or divide "
+            f"folded batch size {total_n}"
+        )
+    repeat = total_n // f.shape[0]
+    idx, start, stop = call
+    m = stop - start
+    b_start = start // repeat
+    b_last = (stop - 1) // repeat
+    if b_start == b_last:
+        parts = []
+        for i in idx:
+            # Contiguous is a no-op when the region is the full grid (zero copy).
+            part = f[b_start : b_start + 1][regions[i].slices(stride)].contiguous()
+            if m > 1:
+                part = part.expand(m, -1, -1, -1, -1)
+            parts.append(part)
+        return parts[0] if len(parts) == 1 else torch.cat(parts)
+    b_idx = [k // repeat for k in range(start, stop)]
+    parts = [f[regions[i].slices(stride)][b_idx] for i in idx]
+    return (parts[0] if len(parts) == 1 else torch.cat(parts)).contiguous()
+
+
 def _geom_patch(
-    features: list[torch.Tensor] | None, call: Call, regions: list[Region]
+    features: list[torch.Tensor] | None,
+    call: Call,
+    regions: list[Region],
+    total_n: int,
 ) -> list[torch.Tensor] | None:
     if features is None:
         return None
     return [
-        _gather(f, call, regions, stride)
+        _gather_geom(f, call, regions, stride, total_n)
         for f, stride in zip(features, (1, 2, 4, STRIDE))
     ]
 
@@ -180,20 +224,19 @@ def encode_spatial(
     if kind not in ("sample", "mode"):
         raise ValueError("latent_type must be 'sample' or 'mode'")
     folded = x.flatten(0, 1).unsqueeze(1)
+    n = folded.shape[0]
     regions = regions_for(x.shape[2:], mode, crop, halo)
-    calls = tile_calls(
-        regions, folded.shape[0], model.max_internal_batchsize, batch_tiles
-    )
+    calls = tile_calls(regions, n, model.max_internal_batchsize, batch_tiles)
     latent_grid: torch.Tensor | None = None
     kl_grid: torch.Tensor | None = None
     all_skips = []
     for call in calls:
         idx, start, stop = call
         patch = _gather(folded, call, regions)
-        geom = _geom_patch(features, call, regions)
         cores = [regions[i].slices(STRIDE, relative=True) for i in idx]
 
-        def encode(patch=patch, geom=geom, cores=cores, m=stop - start):  # type: ignore[no-untyped-def]
+        def encode(patch=patch, call=call, cores=cores, m=stop - start):  # type: ignore[no-untyped-def]
+            geom = _geom_patch(features, call, regions, n)
             encoded = model.encoder(patch, latent_type="distribution", geom_feats=geom)
             dist, residuals = encoded if dft else (encoded, None)
             latent = dist.sample() if kind == "sample" else dist.mode()
@@ -284,7 +327,11 @@ def decode_spatial(
             mixed[i] = skip_mixing(
                 [
                     [
-                        torch.cat([residuals.skips[c][g][lv] for c in own])
+                        (
+                            torch.cat([residuals.skips[c][g][lv] for c in own])
+                            if str(2 ** (2 * g + lv)) in skip_mixing.adapters
+                            else residuals.skips[k][g][lv]
+                        )
                         for lv in range(len(level))
                     ]
                     for g, level in enumerate(residuals.skips[k])
@@ -297,7 +344,6 @@ def decode_spatial(
     for k, call in enumerate(calls):
         idx, start, stop = call
         patch = _gather(latent, call, regions, STRIDE)
-        geom = _geom_patch(features, call, regions)
         cores = [regions[i].slices(relative=True) for i in idx]
         extra: dict[str, Any] = {}
         skips = None
@@ -310,7 +356,8 @@ def decode_spatial(
             if add is not None:
                 extra["skip_additions"] = add
 
-        def decode(patch=patch, geom=geom, skips=skips, extra=extra, cores=cores, m=stop - start):  # type: ignore[no-untyped-def]
+        def decode(patch=patch, call=call, skips=skips, extra=extra, cores=cores, m=stop - start):  # type: ignore[no-untyped-def]
+            geom = _geom_patch(features, call, regions, n)
             if skips is None:
                 decoded = model.decoder(patch, geom_feats=geom)
             else:
