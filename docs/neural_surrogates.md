@@ -837,7 +837,8 @@ trained DFT (default `dft_s`) on its own data, training the parameters its
 adapters of the same preset and rank on its merged weights (zero at init, so
 training starts from the pretrained model) plus the same
 `trainable_modules`; the optimizer starts fresh. Keep its `lora` and
-`trainable_modules` equal to the pretrained run's. It compiles the conv stems
+`trainable_modules` equal to the pretrained run's; optional runtime/memory
+`architecture.*` overrides work as in §32b. It compiles the conv stems
 (`trainer.compile_modules`) as the `dft_b` run did. With `dft_b`'s batch
 settings (`cell_budget=7500000`) the summed loss ran out of memory on an
 80 GB A100 with and without them (DelftBlue, torch 2.14; see
@@ -1593,12 +1594,14 @@ take; we drive LoRA through PEFT) is made optional, (2) the optional
 **geometry-branch projections** in `architecture/p3d/{conv,core,kl,skip_wrapper}.py`
 and `model/{autoencoder,dft}.py` (each of those files' module docstrings states
 its own injection points; they are created **only** when the caller passes
-`geom_in_dims`, so on the default path nothing is added), and (3) two
+`geom_in_dims`, so on the default path nothing is added), and (3) three
 value-preserving speed fixes: `PixelShuffle3d` builds its permutation without a
 tensor round trip (`p3d/modules.py`; upstream's `arange(...).tolist()` is a
-`torch.compile` graph break) and `SequentialModel` keeps its positional table on
+`torch.compile` graph break), `SequentialModel` keeps its positional table on
 the device (`downstream/llm.py`; upstream re-copied it host->device, a CPU-GPU
-sync, on every call). Preserving the
+sync, on every call), and `AttentionBlock` uses `F.scaled_dot_product_attention`
+when `use_mask=False` (`downstream/llm.py`; avoids materialising the $O(N^2)$
+attention matrix on large latent grids). Preserving the
 exact subtree keeps every internal relative import valid **and** the
 encoder/decoder `state_dict` keys identical, so the HF `thuerey-group/Tadpole`
 weights still load strictly. Runtime deps
@@ -1979,7 +1982,10 @@ stream their state normalization stats from the source, whose big chunks read
 a whole split faster than the copy. The stats cache keys on the dataset family
 (`TransitionDataset` / `SnapshotDataset`), so subclasses such as
 `RolloutTransitionDataset` share their parent's cache.
-`prechunk.prepare_only=true` makes the copy and exits without building a model,
+`prechunk.max_buffer_mb` (default `1024` MiB, excluded from the manifest so
+raising it never invalidates an existing copy) bounds the per-slab copy buffer;
+raise it (e.g. `16384`) for large-chunk files so each source chunk is
+decompressed once. `prechunk.prepare_only=true` makes the copy and exits without building a model,
 so it can run as a CPU job before the GPU one
 (`job_scripts/<machine>/surrogate_prechunk_data.slurm`, see
 [job_scripts.md](job_scripts.md)).
@@ -2193,6 +2199,7 @@ adapters into the DFT and loads into a fresh stepper from `config.yaml`.
 | Knob | Default | Meaning |
 |---|---|---|
 | `pretrained_dir` | `${paths.weights_dir}/dft_b` | the trained DFT (not the autoencoder) |
+| `architecture.*` | all `null` (inherit) | optional runtime/memory overrides (`max_internal_batchsize`, `spatial_checkpoint`, `spatial_batch_tiles`, `subnetwork_cfg.use_checkpoint`) merged onto the pretrained model's `architecture`; `null` inherits unchanged (to lift a non-null pretrained `max_internal_batchsize` cap, pass a large int such as `9999`) |
 | `paths.data_dir` | `${paths.training_data_dir}/pyudales_barcelona_finetune` | the new data (`dataset.root_dir`) |
 | `lora.*` | rank 32, alpha 64, `tadpole_encdec+subnetwork`, `fused_forward: true` | adapters on the AE encoder/decoder and the subnetwork's transformer (`tadpole_encdec`: encoder/decoder only) |
 | `trainable_modules` | `skip_mixing`, `dft.decoder.{conv,transformer}_decoder.scales`, `latent_residual_scale` | trained fully: the skip and mixer connections |

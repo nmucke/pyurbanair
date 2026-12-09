@@ -22,6 +22,7 @@ import math
 import torch
 import numpy as np
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 def get_1d_sincos_pos_embed_from_grid(embed_dim, pos):
@@ -171,14 +172,27 @@ class AttentionBlock(nn.Module):
             qkv[2],
         )  # make torchscript happy (cannot use tensor as tuple)
 
-        attn = (q @ k.transpose(-2, -1)) * self.scale
         if self.use_mask:
+            attn = (q @ k.transpose(-2, -1)) * self.scale
             attn = attn * torch.sigmoid(self.att_mask).expand(B, -1, -1, -1)
-
-        attn = attn.softmax(dim=-1)
-        attn = self.attn_drop(attn)
-
-        x = (attn @ v).transpose(1, 2).reshape(B, N, C)
+            attn = attn.softmax(dim=-1)
+            attn = self.attn_drop(attn)
+            x = (attn @ v).transpose(1, 2).reshape(B, N, C)
+        else:
+            # pyurbanair: fused SDPA avoids materialising the O(N^2) attention
+            # matrix (and its backward save) for large latent token grids; same
+            # math up to floating-point rounding.
+            x = (
+                F.scaled_dot_product_attention(
+                    q,
+                    k,
+                    v,
+                    dropout_p=self.attn_drop.p if self.training else 0.0,
+                    scale=self.scale,
+                )
+                .transpose(1, 2)
+                .reshape(B, N, C)
+            )
         x = self.proj(x)
         x = self.proj_drop(x)
         return x

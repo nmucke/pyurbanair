@@ -269,7 +269,7 @@ def _finetune_stepper(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
     pretrained_dir = pathlib.Path(cfg.pretrained_dir)
     pretrained = OmegaConf.load(pretrained_dir / "config.yaml")
     _inherit_dataset(cfg, pretrained)
-    cfg.architecture = pretrained.architecture
+    cfg.architecture = _merge_non_null(pretrained.architecture, cfg.get("architecture"))
     train, val, source = _prechunked_datasets(cfg)
     model = _build_stepper(cfg, train)
     model.load_state_dict(torch.load(pretrained_dir / "weights.pt", map_location="cpu"))
@@ -320,11 +320,17 @@ def prechunked_root(cfg: DictConfig) -> str | None:
         return None
     from neural_surrogates.datasets.rechunk import prepare_rechunked_dataset
 
+    kwargs: dict[str, Any] = {"spatial_chunks": prechunk.spatial_chunks}
+    max_buffer_mb = prechunk.get("max_buffer_mb")
+    if max_buffer_mb is not None:
+        if isinstance(max_buffer_mb, bool):
+            raise ValueError("prechunk.max_buffer_mb must be a positive number")
+        kwargs["max_buffer_mb"] = float(max_buffer_mb)
     return str(
         prepare_rechunked_dataset(
             cfg.dataset.root_dir,
             prechunk.output_root,
-            spatial_chunks=prechunk.spatial_chunks,
+            **kwargs,
         )
     )
 
@@ -410,6 +416,48 @@ def _build_stepper(cfg: DictConfig, train: Any) -> Any:
         n_state_channels=len(train.state_vars),
         n_params=len(train.param_names),
     )
+
+
+def _strip_nulls(mapping: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for key, value in mapping.items():
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            value = _strip_nulls(value)
+            if not value:
+                continue
+        cleaned[key] = value
+    return cleaned
+
+
+def _deep_update(target: dict[str, Any], updates: dict[str, Any]) -> None:
+    for key, value in updates.items():
+        if isinstance(value, dict):
+            existing = target.get(key)
+            if not isinstance(existing, dict):
+                existing = {}
+                target[key] = existing
+            _deep_update(existing, value)
+        else:
+            target[key] = value
+
+
+def _merge_non_null(base: Any, overrides: Any) -> DictConfig:
+    """Copy `base` with any non-null leaves from `overrides` merged recursively."""
+    merged = OmegaConf.to_container(base, resolve=False)
+    assert isinstance(merged, dict)
+    if overrides is not None:
+        raw = (
+            OmegaConf.to_container(overrides, resolve=True)
+            if OmegaConf.is_config(overrides)
+            else overrides
+        )
+        if isinstance(raw, dict):
+            _deep_update(merged, _strip_nulls(raw))
+    result = OmegaConf.create(merged)
+    assert isinstance(result, DictConfig)
+    return result
 
 
 def _inherit_dataset(cfg: DictConfig, pretrained: Any) -> None:

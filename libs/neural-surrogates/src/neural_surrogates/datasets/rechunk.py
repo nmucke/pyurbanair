@@ -288,7 +288,11 @@ def prepare_rechunked_dataset(
         or not 0 <= compression_level <= 9
     ):
         raise ValueError("compression_level must be an integer from 0 through 9")
-    if not math.isfinite(max_buffer_mb) or max_buffer_mb <= 0:
+    if (
+        isinstance(max_buffer_mb, bool)
+        or not math.isfinite(max_buffer_mb)
+        or max_buffer_mb <= 0
+    ):
         raise ValueError("max_buffer_mb must be positive and finite")
     options: dict[str, Any] = {
         "time_chunk": int(time_chunk),

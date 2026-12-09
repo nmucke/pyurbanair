@@ -104,3 +104,4 @@ prechunk:
   output_root: null
   prepare_only: false   # prepare, then exit (a CPU job before the GPU run)
   spatial_chunks: null  # whole frames
+  max_buffer_mb: 1024   # copy buffer per block; raise (e.g. 16384) for large-chunk NetCDF files

@@ -278,6 +278,217 @@ def test_continue_dft_trains_the_pretrained_set_on_every_step(
     assert not any(key.startswith("val_step") for key in rows[0])
 
 
+def test_prechunk_max_buffer_mb_forwards_and_matches_default(
+    tmp_path: pathlib.Path,
+    training_data: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import xarray as xr
+    from neural_surrogates.datasets import rechunk
+
+    seen: list[float] = []
+    real_prepare = rechunk.prepare_rechunked_dataset
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["max_buffer_mb"])
+        return real_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(rechunk, "prepare_rechunked_dataset", spy)
+    train = load_script("scripts/surrogate/train.py")
+    default_dir = tmp_path / "buf_default"
+    small_dir = tmp_path / "buf_small"
+    cases: list[tuple[pathlib.Path, list[str]]] = [
+        (default_dir, []),
+        (small_dir, ["prechunk.max_buffer_mb=0.01"]),
+    ]
+    for out, extra in cases:
+        cfg = compose(
+            "surrogate/train_dft",
+            "+test=train_dft",
+            f"paths.data_dir={training_data}",
+            f"prechunk.output_root={out}",
+            "prechunk.prepare_only=true",
+            *extra,
+            root=tmp_path,
+        )
+        train.run(cfg)
+    assert seen == [1024.0, 0.01]
+
+    # Re-validating an existing cache with a different buffer size succeeds.
+    reuse_cfg = compose(
+        "surrogate/train_dft",
+        "+test=train_dft",
+        f"paths.data_dir={training_data}",
+        f"prechunk.output_root={default_dir}",
+        "prechunk.prepare_only=true",
+        "prechunk.max_buffer_mb=2048",
+        root=tmp_path,
+    )
+    train.run(reuse_cfg)
+    assert seen[-1] == 2048.0
+
+    rel_files = sorted(
+        p.relative_to(default_dir) for p in default_dir.glob("state/*/*.nc")
+    )
+    assert rel_files
+    assert (
+        sorted(p.relative_to(small_dir) for p in small_dir.glob("state/*/*.nc"))
+        == rel_files
+    )
+    for rel in rel_files:
+        with (
+            xr.open_dataset(default_dir / rel, decode_cf=False) as left,
+            xr.open_dataset(small_dir / rel, decode_cf=False) as right,
+        ):
+            xr.testing.assert_identical(left, right)
+
+
+@pytest.mark.parametrize("config_name", ["finetune_dft", "continue_dft"])  # type: ignore[misc]
+def test_finetune_dft_default_architecture_is_noop(
+    config_name: str,
+    tmp_path: pathlib.Path,
+    training_data: pathlib.Path,
+    trained: dict[str, Any],
+) -> None:
+    dft = trained["train_dft"]
+    pretrained_dir = pathlib.Path(dft.paths.weights_dir) / dft.name
+    pretrained = OmegaConf.load(pretrained_dir / "config.yaml")
+    cfg = compose(
+        f"surrogate/{config_name}",
+        f"+test={config_name}",
+        f"paths.data_dir={training_data}",
+        f"pretrained_dir={pretrained_dir}",
+        root=tmp_path,
+    )
+    OmegaConf.set_struct(cfg, False)
+    load_script("scripts/utils/tasks.py").TASKS[cfg.task](cfg, tmp_path / config_name)
+    assert OmegaConf.to_container(cfg.architecture, resolve=False) == (
+        OmegaConf.to_container(pretrained.architecture, resolve=False)
+    )
+    assert OmegaConf.to_container(cfg.architecture, resolve=True) == (
+        OmegaConf.to_container(pretrained.architecture, resolve=True)
+    )
+
+
+def test_merge_non_null_handles_null_nested_section() -> None:
+    tasks = load_script("scripts/utils/tasks.py")
+    base = OmegaConf.create({"size": "S", "subnetwork_cfg": None})
+    all_null = OmegaConf.create(
+        {"max_internal_batchsize": None, "subnetwork_cfg": {"use_checkpoint": None}}
+    )
+    assert OmegaConf.to_container(
+        tasks._merge_non_null(base, all_null), resolve=False
+    ) == {"size": "S", "subnetwork_cfg": None}
+    with_override = OmegaConf.create(
+        {"max_internal_batchsize": 1, "subnetwork_cfg": {"use_checkpoint": True}}
+    )
+    assert OmegaConf.to_container(
+        tasks._merge_non_null(base, with_override), resolve=False
+    ) == {
+        "size": "S",
+        "max_internal_batchsize": 1,
+        "subnetwork_cfg": {"use_checkpoint": True},
+    }
+
+
+@pytest.mark.parametrize("config_name", ["finetune_dft", "continue_dft"])  # type: ignore[misc]
+def test_finetune_dft_architecture_overrides_apply_save_reload_and_match(
+    config_name: str,
+    tmp_path: pathlib.Path,
+    training_data: pathlib.Path,
+    trained: dict[str, Any],
+) -> None:
+    dft = trained["train_dft"]
+    pretrained_dir = pathlib.Path(dft.paths.weights_dir) / dft.name
+    pretrained = OmegaConf.load(pretrained_dir / "config.yaml")
+    tasks = load_script("scripts/utils/tasks.py")
+    train = load_script("scripts/surrogate/train.py")
+    eval_common = load_script("scripts/utils/eval_common.py")
+
+    memory_overrides = [
+        "architecture.max_internal_batchsize=1",
+        "architecture.spatial_checkpoint=true",
+        "architecture.subnetwork_cfg.use_checkpoint=true",
+    ]
+    common = [
+        f"paths.data_dir={training_data}",
+        f"pretrained_dir={pretrained_dir}",
+        "trainer.num_epochs=1",
+        "trainer.activation_checkpoint_modules=null",
+        "batch_sampler.seed=0",
+    ]
+
+    # Verify the built stepper receives every override before training.
+    inspect_cfg = compose(
+        f"surrogate/{config_name}",
+        f"+test={config_name}",
+        *common,
+        *memory_overrides,
+        "architecture.spatial_batch_tiles=true",
+        root=tmp_path / "inspect",
+    )
+    OmegaConf.set_struct(inspect_cfg, False)
+    setup = tasks.TASKS[inspect_cfg.task](inspect_cfg, tmp_path / "inspect")
+    base_model = setup.model.get_base_model()
+    assert base_model.max_internal_batchsize == 1
+    assert base_model.dft.max_internal_batchsize == 1
+    assert base_model.spatial_checkpoint is True
+    assert base_model.spatial_batch_tiles is True
+    assert base_model.dft.subnetwork.seqmodel.use_checkpoint is True
+
+    # Train baseline vs memory-override runs from the same seed and verify parity.
+    runs: dict[str, pathlib.Path] = {}
+    run_cases: list[tuple[str, list[str]]] = [
+        ("baseline", []),
+        ("memory", memory_overrides),
+    ]
+    for label, extra in run_cases:
+        torch.manual_seed(0)
+        cfg = compose(
+            f"surrogate/{config_name}",
+            f"+test={config_name}",
+            *common,
+            *extra,
+            root=tmp_path / label,
+        )
+        train.run(cfg)
+        runs[label] = pathlib.Path(cfg.paths.weights_dir) / cfg.name
+
+    saved = OmegaConf.load(runs["memory"] / "config.yaml")
+    assert saved.architecture.max_internal_batchsize == 1
+    assert saved.architecture.spatial_checkpoint is True
+    assert saved.architecture.subnetwork_cfg.use_checkpoint is True
+    assert (
+        saved.architecture.subnetwork_cfg.in_context_patches
+        == pretrained.architecture.subnetwork_cfg.in_context_patches
+    )
+
+    reloaded, _ = eval_common.load_model(runs["memory"], torch.device("cpu"))
+    assert reloaded.max_internal_batchsize == 1
+    assert reloaded.spatial_checkpoint is True
+    assert reloaded.dft.subnetwork.seqmodel.use_checkpoint is True
+
+    with (
+        open(runs["baseline"] / "metrics.csv") as fb,
+        open(runs["memory"] / "metrics.csv") as fm,
+    ):
+        base_rows = list(csv.DictReader(fb))
+        mem_rows = list(csv.DictReader(fm))
+    assert len(base_rows) == len(mem_rows) == 1
+    for metric in ("train_loss", "val_loss"):
+        assert float(mem_rows[0][metric]) == pytest.approx(
+            float(base_rows[0][metric]), rel=1e-5, abs=1e-6
+        )
+
+    base_weights = torch.load(runs["baseline"] / "weights.pt", map_location="cpu")
+    mem_weights = torch.load(runs["memory"] / "weights.pt", map_location="cpu")
+    assert mem_weights.keys() == base_weights.keys()
+    for key in base_weights:
+        torch.testing.assert_close(
+            mem_weights[key], base_weights[key], rtol=1e-5, atol=1e-6
+        )
+
+
 def _latent_cache_cfg(
     tmp_path: pathlib.Path, trained: dict[str, Any], *overrides: str
 ) -> Any:

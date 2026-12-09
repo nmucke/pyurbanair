@@ -16,6 +16,16 @@ name: dft_b_ft_barcelona
 # A train_dft.yaml output folder (weights + config), not the autoencoder.
 pretrained_dir: ${paths.weights_dir}/dft_b
 
+# Optional runtime/memory overrides applied on top of the pretrained model's
+# architecture (null: inherit from pretrained_dir/config.yaml; to lift a
+# non-null pretrained max_internal_batchsize cap, pass a large int e.g. 9999).
+architecture:
+  max_internal_batchsize: null
+  spatial_checkpoint: null
+  spatial_batch_tiles: null
+  subnetwork_cfg:
+    use_checkpoint: null
+
 method: lora
 lora:
   variant: standard  # standard | balora
