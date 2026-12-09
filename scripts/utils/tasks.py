@@ -323,6 +323,8 @@ def prechunked_root(cfg: DictConfig) -> str | None:
     kwargs: dict[str, Any] = {"spatial_chunks": prechunk.spatial_chunks}
     max_buffer_mb = prechunk.get("max_buffer_mb")
     if max_buffer_mb is not None:
+        if isinstance(max_buffer_mb, bool):
+            raise ValueError("prechunk.max_buffer_mb must be a positive number")
         kwargs["max_buffer_mb"] = float(max_buffer_mb)
     return str(
         prepare_rechunked_dataset(

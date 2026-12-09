@@ -181,8 +181,8 @@ def _gather_geom(
                 part = part.expand(m, -1, -1, -1, -1)
             parts.append(part)
         return parts[0] if len(parts) == 1 else torch.cat(parts)
-    b_idx = [k // repeat for k in range(start, stop)]
-    parts = [f[regions[i].slices(stride)][b_idx] for i in idx]
+    b_idx = torch.arange(start, stop, device=f.device) // repeat
+    parts = [f[regions[i].slices(stride)].index_select(0, b_idx) for i in idx]
     return (parts[0] if len(parts) == 1 else torch.cat(parts)).contiguous()
 
 

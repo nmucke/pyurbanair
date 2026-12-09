@@ -157,10 +157,7 @@ def test_prechunked_dft_reads_whole_frames_and_source_params(
 
 
 def _finetune_dft_cfg(
-    root: pathlib.Path,
-    training_data: pathlib.Path,
-    trained: dict[str, Any],
-    *overrides: str,
+    root: pathlib.Path, training_data: pathlib.Path, trained: dict[str, Any]
 ) -> Any:
     dft = trained["train_dft"]
     return compose(
@@ -168,7 +165,6 @@ def _finetune_dft_cfg(
         "+test=finetune_dft",
         f"paths.data_dir={training_data}",
         f"pretrained_dir={pathlib.Path(dft.paths.weights_dir) / dft.name}",
-        *overrides,
         root=root,
     )
 
@@ -428,6 +424,7 @@ def test_finetune_dft_architecture_overrides_apply_save_reload_and_match(
         f"+test={config_name}",
         *common,
         *memory_overrides,
+        "architecture.spatial_batch_tiles=true",
         root=tmp_path / "inspect",
     )
     OmegaConf.set_struct(inspect_cfg, False)
@@ -436,6 +433,7 @@ def test_finetune_dft_architecture_overrides_apply_save_reload_and_match(
     assert base_model.max_internal_batchsize == 1
     assert base_model.dft.max_internal_batchsize == 1
     assert base_model.spatial_checkpoint is True
+    assert base_model.spatial_batch_tiles is True
     assert base_model.dft.subnetwork.seqmodel.use_checkpoint is True
 
     # Train baseline vs memory-override runs from the same seed and verify parity.

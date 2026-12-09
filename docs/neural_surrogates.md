@@ -837,7 +837,8 @@ trained DFT (default `dft_s`) on its own data, training the parameters its
 adapters of the same preset and rank on its merged weights (zero at init, so
 training starts from the pretrained model) plus the same
 `trainable_modules`; the optimizer starts fresh. Keep its `lora` and
-`trainable_modules` equal to the pretrained run's. It compiles the conv stems
+`trainable_modules` equal to the pretrained run's; optional runtime/memory
+`architecture.*` overrides work as in §32b. It compiles the conv stems
 (`trainer.compile_modules`) as the `dft_b` run did. With `dft_b`'s batch
 settings (`cell_budget=7500000`) the summed loss ran out of memory on an
 80 GB A100 with and without them (DelftBlue, torch 2.14; see
@@ -2198,7 +2199,7 @@ adapters into the DFT and loads into a fresh stepper from `config.yaml`.
 | Knob | Default | Meaning |
 |---|---|---|
 | `pretrained_dir` | `${paths.weights_dir}/dft_b` | the trained DFT (not the autoencoder) |
-| `architecture.*` | all `null` (inherit) | optional runtime/memory overrides (`max_internal_batchsize`, `spatial_checkpoint`, `spatial_batch_tiles`, `subnetwork_cfg.use_checkpoint`) merged onto the pretrained model's `architecture`; `null` leaves it unchanged |
+| `architecture.*` | all `null` (inherit) | optional runtime/memory overrides (`max_internal_batchsize`, `spatial_checkpoint`, `spatial_batch_tiles`, `subnetwork_cfg.use_checkpoint`) merged onto the pretrained model's `architecture`; `null` inherits unchanged (to lift a non-null pretrained `max_internal_batchsize` cap, pass a large int such as `9999`) |
 | `paths.data_dir` | `${paths.training_data_dir}/pyudales_barcelona_finetune` | the new data (`dataset.root_dir`) |
 | `lora.*` | rank 32, alpha 64, `tadpole_encdec+subnetwork`, `fused_forward: true` | adapters on the AE encoder/decoder and the subnetwork's transformer (`tadpole_encdec`: encoder/decoder only) |
 | `trainable_modules` | `skip_mixing`, `dft.decoder.{conv,transformer}_decoder.scales`, `latent_residual_scale` | trained fully: the skip and mixer connections |
