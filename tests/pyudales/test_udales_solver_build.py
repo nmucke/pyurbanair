@@ -230,7 +230,7 @@ def test_resource_hash_tampering_rejected(
     )
     monkeypatch.setattr(build.resources, "files", lambda _: tmp_path)
     with pytest.raises(ValueError, match="resource hash mismatch"):
-        build._extension()
+        build._extension("discrepancy")
 
 
 def test_enabled_cannot_reuse_stock(
@@ -242,7 +242,7 @@ def test_enabled_cannot_reuse_stock(
         "capability": build.CAPABILITY,
         "outputs": {"src/native.f90": source_hash},
     }
-    monkeypatch.setattr(build, "_extension", lambda: (manifest, {}))
+    monkeypatch.setattr(build, "_extension", lambda name: (manifest, {}))
     monkeypatch.setattr(build, "_apply_extension", lambda *args: None)
     extended = build.prepare_solver(True, cache_dir=tmp_path)
     assert stock != extended
@@ -343,7 +343,7 @@ def test_validate_solver_rejects_wrong_variant_and_corrupt_binary(
         "capability": build.CAPABILITY,
         "outputs": {"src/native.f90": build._sha(b"pristine")},
     }
-    monkeypatch.setattr(build, "_extension", lambda: (manifest, {}))
+    monkeypatch.setattr(build, "_extension", lambda name: (manifest, {}))
     monkeypatch.setattr(build, "_apply_extension", lambda *args: None)
     extended = build.prepare_solver(True, cache_dir=tmp_path)
     assert build.validate_solver(extended, discrepancy_enabled=True)
@@ -362,7 +362,7 @@ def test_validate_solver_rejects_corrupt_source_or_capability(
         "capability": build.CAPABILITY,
         "outputs": {"src/native.f90": build._sha(b"pristine")},
     }
-    monkeypatch.setattr(build, "_extension", lambda: (manifest, {}))
+    monkeypatch.setattr(build, "_extension", lambda name: (manifest, {}))
     monkeypatch.setattr(build, "_apply_extension", lambda *args: None)
     extended = build.prepare_solver(True, cache_dir=tmp_path)
     (build.solver_source_dir(extended) / "src/native.f90").write_bytes(b"edited")

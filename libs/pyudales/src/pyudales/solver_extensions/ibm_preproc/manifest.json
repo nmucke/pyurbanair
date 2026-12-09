@@ -1,0 +1,13 @@
+{
+  "upstream_commit": "b84916ac60cecd1da54dd09df76c15e30dcaabe9",
+  "patch": "matchFacetsCells.patch",
+  "resources": {
+    "matchFacetsCells.patch": "9645827caa7d1c0a0bddb8968af10b120380e99ac6383b4fbcc16f7985a478ff"
+  },
+  "inputs": {
+    "matchFacetsCells.f90": "3fe7a5d4110dfaa87fe3abd9f522ff7ae1b301f909f72fd1cebdba3376d1a147"
+  },
+  "outputs": {
+    "matchFacetsCells.f90": "777f21cfe7450868a185cd2e73030f064b377e668a23ae75119963d4c0850835"
+  }
+}

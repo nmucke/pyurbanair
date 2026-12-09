@@ -3,12 +3,28 @@
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 from typing import Any, NoReturn, Optional
 
 import numpy as np
 import trimesh
-from pyudales.utils.solver_build import _build_environment
+from pyudales.utils.solver_build import _apply_extension, _build_environment, _extension
+
+
+def _patched_sources(
+    fortran_path: pathlib.Path, fpath: pathlib.Path, src_files: list[str]
+) -> pathlib.Path:
+    """Copy the IBM preprocessor sources into `fpath` and apply
+    solver_extensions/ibm_preproc (linear-time facet matching, same output)."""
+    manifest, blobs = _extension("ibm_preproc")
+    src_dir = fpath / "IBM_preproc_src"
+    shutil.rmtree(src_dir, ignore_errors=True)
+    src_dir.mkdir()
+    for name in src_files:
+        shutil.copy2(fortran_path / name, src_dir / name)
+    _apply_extension(src_dir, manifest, blobs)
+    return src_dir
 
 
 def write_ibm_files_using_fortran(
@@ -188,9 +204,9 @@ def write_ibm_files_using_fortran(
     # shared Fortran source tree (fortran_path). Concurrent runs -- e.g. an
     # ensemble or a parameter/resolution sweep -- otherwise race on the shared
     # .mod/.exe build artifacts and fail with gfortran's "Cannot rename/open
-    # module file 'in_mypoly_functions.mod'". Sources are referenced by absolute
-    # path; -J/-I point the .mod output and search path at fpath, and cwd=fpath,
-    # so every process builds in complete isolation.
+    # module file 'in_mypoly_functions.mod'". The sources are copied (and
+    # patched) into fpath; -J/-I point the .mod output and search path at fpath,
+    # and cwd=fpath, so every process builds in complete isolation.
     src_files = [
         "in_mypoly_functions.f90",
         "boundaryMasking.f90",
@@ -198,10 +214,11 @@ def write_ibm_files_using_fortran(
         "IBM_preproc_io.f90",
         "IBM_preproc_main.f90",
     ]
+    src_dir = _patched_sources(fortran_path, pathlib.Path(fpath), src_files)
     build_env = _build_environment("gfortran")
     compile_cmd = (
         ["gfortran", "-O3", "-fopenmp", f"-J{fpath}", f"-I{fpath}"]
-        + [str(fortran_path / s) for s in src_files]
+        + [str(src_dir / s) for s in src_files]
         + shlex.split(build_env.get("LDFLAGS", ""))
         + ["-o", "IBM_preproc.exe"]
     )
@@ -225,6 +242,7 @@ def write_ibm_files_using_fortran(
     subprocess.run(run_cmd, check=True)
 
     # Clean up
+    shutil.rmtree(src_dir)
     os.remove("IBM_preproc.exe")
     os.remove("inmypoly_inp_info.txt")
     os.remove("faces.txt")
