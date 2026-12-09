@@ -82,22 +82,19 @@ def _relative(root: Path, name: str) -> Path:
     return path
 
 
-def _extension() -> tuple[dict[str, Any], dict[str, bytes]]:
-    resource = resources.files("pyudales").joinpath("solver_extensions/discrepancy")
+def _extension(name: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """Load and hash-check ``solver_extensions/<name>``."""
+    resource = resources.files("pyudales").joinpath(f"solver_extensions/{name}")
     manifest = json.loads(resource.joinpath("manifest.json").read_bytes())
     if manifest["upstream_commit"] != UPSTREAM_COMMIT:
-        raise ValueError(
-            "Discrepancy manifest requires an unsupported upstream revision"
-        )
-    if manifest["capability"] != CAPABILITY:
-        raise ValueError("Unsupported discrepancy capability")
+        raise ValueError(f"{name} manifest requires an unsupported upstream revision")
     blobs = {}
-    for name, expected in manifest["resources"].items():
-        _relative(Path("."), name)
-        blob = resource.joinpath(name).read_bytes()
+    for file, expected in manifest["resources"].items():
+        _relative(Path("."), file)
+        blob = resource.joinpath(file).read_bytes()
         if _sha(blob) != expected:
-            raise ValueError(f"Discrepancy resource hash mismatch: {name}")
-        blobs[name] = blob
+            raise ValueError(f"{name} resource hash mismatch: {file}")
+        blobs[file] = blob
     return manifest, blobs
 
 
@@ -390,7 +387,9 @@ def prepare_solver(
         raise ValueError("build_type must be release or debug")
     cache = (Path(cache_dir) if cache_dir is not None else _default_cache()).resolve()
     cache.mkdir(parents=True, exist_ok=True)
-    manifest, blobs = _extension() if discrepancy_enabled else ({}, {})
+    manifest, blobs = _extension("discrepancy") if discrepancy_enabled else ({}, {})
+    if manifest and manifest["capability"] != CAPABILITY:
+        raise ValueError("Unsupported discrepancy capability")
     scripts = _scripts()
     script_names = ["build_udales.sh", "build_preprocessing.sh"]
     build_env = _build_environment()

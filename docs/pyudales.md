@@ -461,6 +461,21 @@ reimplementation of the Matlab `write_inputs.m` workflow.
 The generated `config.sh` shell-quotes paths, preserving spaces and treating
 shell metacharacters as literal path characters.
 
+**Facet matching is patched to linear time.** `ibm.py` copies the Fortran
+sources into the run directory and applies
+[`solver_extensions/ibm_preproc`](../libs/pyudales/src/pyudales/solver_extensions/ibm_preproc/)
+(hash-checked, like the discrepancy extension) before compiling. Upstream's
+`matchFacetsCells.f90` scanned every boundary point for each facet section,
+appended results one element at a time and insertion-sorted them, all
+quadratic in the domain area: on a 896 x 768 x 32-cell city geometry with
+359k facets the step ran for more than 3 h without finishing. The patched
+output is byte-identical (`tests/pyudales/test_udales_ibm_build.py`,
+integration). The classifier still
+runs on the fixed `n_threads=8` that `ibm.py` passes, whatever
+`OMP_NUM_THREADS` is. Its ray test checks every facet within the STL's longest
+facet side of each point, so keep ground triangles small (no two-triangle
+planes).
+
 The Python preprocessor is invoked via `shell_scripts/write_inputs.sh`, which sets
 `DA_EXPDIR` and `DA_TOOLSDIR` environment variables and runs the Python script
 against the experiment directory. It uses `trimesh` for STL loading.

@@ -1,0 +1,239 @@
+--- a/matchFacetsCells.f90
++++ b/matchFacetsCells.f90
+@@ -34,6 +34,7 @@
+       integer, dimension(:), allocatable :: facet_ids
+       integer, dimension(:), allocatable :: bnd_pts
+       real, dimension(:), allocatable :: distances
++      integer :: n = 0
+    end type thread_results_type
+ 
+    contains
+@@ -137,6 +138,18 @@
+                           xyz10, xyz11, xyz12, xyz13, xyz14, xyz15, xyz16, xyz17, xyz18, &
+                           xyz19, xyz20, xyz21, xyz22, xyz23, xyz24, xyz25, xyz26, xyz27
+     integer :: n, m, i, j, k, p, dir, ids(2), thread_id
++    integer, allocatable :: fluid_IB_loc(:,:,:)
++
++    ! fluid_IB_loc(i,j,k): first row of fluid_IB_xyz at (xgrid(i), ygrid(j),
++    ! zgrid(k)), 0 if none -- what findloc(ismember_rows(fluid_IB_xyz, .)) gives.
++    allocate(fluid_IB_loc(itot,jtot,ktot))
++    fluid_IB_loc = 0
++    do n = nfluid_IB, 1, -1
++       i = findloc(xgrid, fluid_IB_xyz(n,1), 1)
++       j = findloc(ygrid, fluid_IB_xyz(n,2), 1)
++       k = findloc(zgrid, fluid_IB_xyz(n,3), 1)
++       if (i > 0 .and. j > 0 .and. k > 0) fluid_IB_loc(i,j,k) = n
++    end do
+ 
+     allocate(secareas(0))
+     allocate(secfacids(0))
+@@ -168,7 +181,7 @@
+ 
+     !$OMP parallel do default(none) &
+     !$OMP shared(nFaces, connectivityList, faceNormal, vertices, xgrid, ygrid, zgrid, tol, &
+-    !$OMP        fluid_IB, solid_IB, fluid_IB_xyz, nfluid_IB, itot, jtot, ktot, &
++    !$OMP        fluid_IB, solid_IB, fluid_IB_xyz, nfluid_IB, fluid_IB_loc, itot, jtot, ktot, &
+     !$OMP        diag_neighbs, periodic_x, periodic_y, dx, dy, dz, &
+     !$OMP        thread_data, actual_threads) &
+     !$OMP private(xmin, xmax, ymin, ymax, zmin, zmax, &
+@@ -375,7 +388,7 @@
+ 
+                if (fluid_IB(i,j,k)) then
+                   xyz1 = (/xgrid(i), ygrid(j), zgrid(k)/)
+-                  loc = findloc(ismember_rows(fluid_IB_xyz, xyz1), .true., 1)
++                  loc = fluid_IB_row(fluid_IB_loc, xgrid, ygrid, zgrid, xyz1)
+                   !facet_section(3) = loc;
+                   call fastPoint2TriMesh(clipFaces, clipFaceNormal, nClipFaces, clipVertices, nClipVertices, &
+                      xyz1, dist, BI)
+@@ -772,7 +785,7 @@
+                if (isnan(dist) .or. abs(dist)<tol) dist = 0.1 ! 0.1 m minimum distance to avoid singularities
+                if (isnan(area)) area = 0.0
+ 
+-               loc = findloc(ismember_rows(fluid_IB_xyz, xyz), .true., 1)
++               loc = fluid_IB_row(fluid_IB_loc, xgrid, ygrid, zgrid, xyz)
+ 
+                !! For serial run version: Append to global arrays
+                ! call appendToArray1D_real(secareas, area)
+@@ -810,34 +823,33 @@
+    
+    real, dimension(:), allocatable :: temp_real
+    integer, dimension(:), allocatable :: temp_int
+-   integer :: n
++   integer :: n, cap
+    
+-   ! Get current size
+-   n = size(thread_data%areas)
++   n = thread_data%n
+    
+-   ! Expand areas array
+-   allocate(temp_real(n+1))
+-   if (n > 0) temp_real(1:n) = thread_data%areas
+-   temp_real(n+1) = area
+-   call move_alloc(temp_real, thread_data%areas)
+-   
+-   ! Expand facet_ids array
+-   allocate(temp_int(n+1))
+-   if (n > 0) temp_int(1:n) = thread_data%facet_ids
+-   temp_int(n+1) = facet_id
+-   call move_alloc(temp_int, thread_data%facet_ids)
+-   
+-   ! Expand bnd_pts array
+-   allocate(temp_int(n+1))
+-   if (n > 0) temp_int(1:n) = thread_data%bnd_pts
+-   temp_int(n+1) = bnd_pt
+-   call move_alloc(temp_int, thread_data%bnd_pts)
++   ! Grow all four arrays by doubling when full
++   if (n == size(thread_data%areas)) then
++      cap = max(2*n, 16)
++      allocate(temp_real(cap))
++      if (n > 0) temp_real(1:n) = thread_data%areas(1:n)
++      call move_alloc(temp_real, thread_data%areas)
++      allocate(temp_int(cap))
++      if (n > 0) temp_int(1:n) = thread_data%facet_ids(1:n)
++      call move_alloc(temp_int, thread_data%facet_ids)
++      allocate(temp_int(cap))
++      if (n > 0) temp_int(1:n) = thread_data%bnd_pts(1:n)
++      call move_alloc(temp_int, thread_data%bnd_pts)
++      allocate(temp_real(cap))
++      if (n > 0) temp_real(1:n) = thread_data%distances(1:n)
++      call move_alloc(temp_real, thread_data%distances)
++   end if
+    
+-   ! Expand distances array
+-   allocate(temp_real(n+1))
+-   if (n > 0) temp_real(1:n) = thread_data%distances
+-   temp_real(n+1) = distance
+-   call move_alloc(temp_real, thread_data%distances)
++   n = n + 1
++   thread_data%areas(n) = area
++   thread_data%facet_ids(n) = facet_id
++   thread_data%bnd_pts(n) = bnd_pt
++   thread_data%distances(n) = distance
++   thread_data%n = n
+    
+ end subroutine appendToThreadResults
+ 
+@@ -854,7 +866,7 @@
+    ! Count total elements efficiently
+    total_results = 0
+    do thread_id = 1, num_threads
+-      total_results = total_results + size(thread_data(thread_id)%areas)
++      total_results = total_results + thread_data(thread_id)%n
+    end do
+    
+    if (total_results == 0) then
+@@ -871,12 +883,12 @@
+    ! Efficiently concatenate thread arrays
+    current_pos = 1
+    do thread_id = 1, num_threads
+-      thread_size = size(thread_data(thread_id)%areas)
++      thread_size = thread_data(thread_id)%n
+       if (thread_size > 0) then
+-         merged_facet_ids(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%facet_ids
+-         merged_areas(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%areas
+-         merged_bnd_pts(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%bnd_pts
+-         merged_distances(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%distances
++         merged_facet_ids(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%facet_ids(1:thread_size)
++         merged_areas(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%areas(1:thread_size)
++         merged_bnd_pts(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%bnd_pts(1:thread_size)
++         merged_distances(current_pos:current_pos+thread_size-1) = thread_data(thread_id)%distances(1:thread_size)
+          current_pos = current_pos + thread_size
+       end if
+    end do
+@@ -888,41 +900,44 @@
+ 
+ 
+ subroutine sortArraysByFacetId(facet_ids, areas, bnd_pts, distances)
+-   ! Sort four arrays based on facet IDs
++   ! Sort four arrays by facet ID: a stable bottom-up merge sort, so equal
++   ! IDs keep their order, as in the insertion sort it replaces.
+    implicit none
+    integer, dimension(:), allocatable, intent(inout) :: facet_ids, bnd_pts
+    real, dimension(:), allocatable, intent(inout) :: areas, distances
+-   integer :: n, i, j, temp_facet_id, temp_bnd_pt
+-   real :: temp_area, temp_dist
+-   
++   integer, dimension(:), allocatable :: perm, tmp
++   integer :: n, width, lo, mid, hi, a, b, m
++
+    n = size(facet_ids)
+-   
+-   ! Insertion sort based on facet_ids
+-   do i = 2, n
+-      ! Store current element values
+-      temp_facet_id = facet_ids(i)
+-      temp_area = areas(i)
+-      temp_bnd_pt = bnd_pts(i)
+-      temp_dist = distances(i)
+-      
+-      j = i - 1
+-      
+-      ! Shift elements that are greater than temp_facet_id
+-      do while (j >= 1 .and. facet_ids(j) > temp_facet_id)
+-         facet_ids(j + 1) = facet_ids(j)
+-         areas(j + 1) = areas(j)
+-         bnd_pts(j + 1) = bnd_pts(j)
+-         distances(j + 1) = distances(j)
+-         j = j - 1
++   allocate(perm(n), tmp(n))
++   perm = [(m, m = 1, n)]
++
++   width = 1
++   do while (width < n)
++      do lo = 1, n, 2*width
++         mid = min(lo + width - 1, n)
++         hi = min(lo + 2*width - 1, n)
++         a = lo
++         b = mid + 1
++         do m = lo, hi
++            if (a <= mid .and. (b > hi .or. facet_ids(perm(min(a, mid))) <= facet_ids(perm(min(b, hi))))) then
++               tmp(m) = perm(a)
++               a = a + 1
++            else
++               tmp(m) = perm(b)
++               b = b + 1
++            end if
++         end do
+       end do
+-      
+-      ! Insert the stored elements at correct position
+-      facet_ids(j + 1) = temp_facet_id
+-      areas(j + 1) = temp_area
+-      bnd_pts(j + 1) = temp_bnd_pt
+-      distances(j + 1) = temp_dist
++      perm = tmp
++      width = 2*width
+    end do
+-   
++
++   facet_ids = facet_ids(perm)
++   areas = areas(perm)
++   bnd_pts = bnd_pts(perm)
++   distances = distances(perm)
++
+ end subroutine sortArraysByFacetId
+ 
+ 
+@@ -1346,6 +1361,22 @@
+ END FUNCTION polyarea
+ 
+ 
++pure integer function fluid_IB_row(fluid_IB_loc, xgrid, ygrid, zgrid, xyz)
++   ! Row of the fluid boundary point at xyz (0 if none), via fluid_IB_loc.
++   implicit none
++   integer, intent(in) :: fluid_IB_loc(:,:,:)
++   real, intent(in) :: xgrid(:), ygrid(:), zgrid(:), xyz(3)
++   integer :: i, j, k
++
++   fluid_IB_row = 0
++   i = findloc(xgrid, xyz(1), 1)
++   j = findloc(ygrid, xyz(2), 1)
++   k = findloc(zgrid, xyz(3), 1)
++   if (i > 0 .and. j > 0 .and. k > 0) fluid_IB_row = fluid_IB_loc(i,j,k)
++
++end function fluid_IB_row
++
++
+ function ismember_rows(a,b) result(c)
+ implicit none
+ real, intent(in) :: a(:,:), b(:)
