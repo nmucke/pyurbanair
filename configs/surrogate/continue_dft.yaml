@@ -17,6 +17,15 @@ name: dft_s_continued
 # A train_dft.yaml output folder (weights + config).
 pretrained_dir: ${paths.weights_dir}/dft_s
 
+# Optional runtime/memory overrides applied on top of the pretrained model's
+# architecture (null: inherit from pretrained_dir/config.yaml).
+architecture:
+  max_internal_batchsize: null
+  spatial_checkpoint: null
+  spatial_batch_tiles: null
+  subnetwork_cfg:
+    use_checkpoint: null
+
 method: lora
 # `lora` and `trainable_modules` as in the pretrained run (train_dft.yaml), so
 # the same parameters train.
