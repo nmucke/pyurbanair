@@ -1377,6 +1377,187 @@ def test_generate_data_records_the_inlet_turbulence_timeline(
             assert "inlet_turbulence_start_record" not in attrs
 
 
+@pytest.mark.parametrize("fail", [False, True])  # type: ignore[misc]
+def test_generate_data_streams_a_lazy_udales_state(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    """With uDALES `lazy_output`, run() writes run_single's lazy state while
+    its fielddumps still exist and cleans the output afterwards, also when the
+    write fails."""
+    import xarray
+
+    script = load_script("scripts/surrogate/generate_data.py")
+    cfg = compose("surrogate/generate_data", "+test=generate_data", root=tmp_path)
+    fielddump = tmp_path / "fielddump.nc"
+    events: list[str] = []
+
+    class FakeModel:
+        lazy_output = True
+        inlet_turbulence: dict[str, Any] = {"enabled": False}
+
+        def __call__(self, state: Any, params: xarray.Dataset) -> xarray.Dataset:
+            raise AssertionError("__call__ loads the state")
+
+        def run_single(self, state: Any, params: xarray.Dataset) -> xarray.Dataset:
+            times = np.array([5.0, 10.0])
+            xarray.Dataset({"u": ("time", times)}, coords={"time": times}).to_netcdf(
+                fielddump
+            )
+            return xarray.open_dataset(fielddump, chunks={"time": 1})
+
+    def save(cfg: Any, model: Any, state: Any, params: Any, sp: Any, pp: Any) -> None:
+        assert state.u.chunks is not None
+        assert fielddump.exists()
+        events.append("save")
+        if fail:
+            raise OSError("disk full")
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        state.to_netcdf(sp)
+
+    def clean_outputs(model_name: str, model: Any) -> None:
+        events.append("clean")
+        fielddump.unlink()
+
+    monkeypatch.setattr(script, "_make_model", lambda *args: FakeModel())
+    monkeypatch.setattr(script, "_save", save)
+    monkeypatch.setattr(script, "clean_outputs", clean_outputs)
+    if fail:
+        with pytest.raises(RuntimeError, match="geometries failed"):
+            script.run(cfg)
+        assert events == ["save", "clean"]
+    else:
+        script.run(cfg)
+        assert events == ["save", "clean"] * 4
+        out = pathlib.Path(cfg.paths.results_dir)
+        assert len(list((out / "state").glob("*/*.nc"))) == 4
+    assert not fielddump.exists()
+
+
+def _write_fielddumps(out_dir: pathlib.Path, expnr: str) -> None:
+    """Three x-strip fielddumps of a staggered 12 x 5 x 3 run, seven frames."""
+    import xarray
+
+    rng = np.random.default_rng(0)
+    nt, nz, ny, nx_rank, ranks = 7, 3, 5, 4, 3
+    time = 5.0 * np.arange(1, nt + 1) + 0.01  # uDALES stamps just past each target
+
+    def axis(start: int, n: int, centred: bool) -> np.ndarray:
+        # uDALES writes its grid axes as float32.
+        return (2.0 * np.arange(start, start + n) + centred).astype(np.float32)
+
+    zt, zm = axis(0, nz, True), axis(0, nz, False)
+    yt, ym = axis(0, ny, True), axis(0, ny, False)
+    for rank in range(ranks):
+        x0 = rank * nx_rank
+        xt, xm = axis(x0, nx_rank, True), axis(x0, nx_rank, False)
+
+        def field(*shape: int) -> np.ndarray:
+            return rng.normal(size=(nt, *shape)).astype(np.float32)
+
+        xarray.Dataset(
+            {
+                "u": (("time", "zt", "yt", "xm"), field(nz, ny, nx_rank)),
+                "v": (("time", "zt", "ym", "xt"), field(nz, ny, nx_rank)),
+                "w": (("time", "zm", "yt", "xt"), field(nz, ny, nx_rank)),
+            },
+            coords={"time": time, "zt": zt, "zm": zm, "yt": yt, "ym": ym}
+            | {"xt": xt, "xm": xm},
+        ).to_netcdf(out_dir / f"fielddump.{rank:03d}.000.{expnr}.nc")
+
+
+def test_lazy_output_writes_the_same_sample(tmp_path: pathlib.Path) -> None:
+    """`lazy_output` streams the fielddumps to the sample file block by block;
+    the file matches the one written from the loaded state."""
+    import netCDF4
+    import xarray
+    from pyudales.forward_model import ForwardModel
+
+    script = load_script("scripts/surrogate/generate_data.py")
+    cfg = OmegaConf.create(
+        {
+            "model": {"name": "pyudales"},
+            "data": {
+                "save_vars": ["u", "v", "w"],
+                "state_encoding": {
+                    "zlib": True,
+                    "complevel": 1,
+                    "least_significant_digit": 3,
+                },
+            },
+        }
+    )
+    experiment_dir, out_dir = tmp_path / "experiment", tmp_path / "outputs" / "999"
+    experiment_dir.mkdir()
+    out_dir.mkdir(parents=True)
+    _write_fielddumps(out_dir, "999")
+    (experiment_dir / "solid_c.txt").write_text("i j k\n1 1 1\n12 5 3\n")
+    params = xarray.Dataset(
+        {"inflow_angle": ("time", [0.0, 10.0])}, coords={"time": [0.0, 25.0]}
+    )
+
+    paths = {}
+    for lazy in (False, True):
+        model = ForwardModel.__new__(ForwardModel)
+        model.dirs = type(
+            "Dirs",
+            (),
+            {
+                "output_dir": tmp_path / "outputs",
+                "experiment_name": "999",
+                "experiment_dir": experiment_dir,
+            },
+        )()
+        model.lazy_output = lazy
+        model.bounds = None
+        model._output_nx = None
+        model.spinup_time = 10.0  # drops the first two frames
+        model.output_frequency = 5.0
+        model._simulation_time = 25.0
+        state = model._load_and_postprocess_state()
+        assert (state.u.chunks is not None) == lazy
+        paths[lazy] = tmp_path / f"sample_{lazy}.nc"
+        script._save(
+            cfg, model, state, params, paths[lazy], tmp_path / f"param_{lazy}.nc"
+        )
+
+    eager, streamed = (xarray.load_dataset(paths[f]) for f in (False, True))
+    xarray.testing.assert_identical(eager, streamed)
+    assert eager.sizes == {"time": 5, "zt": 3, "yt": 5, "xt": 12}
+    with netCDF4.Dataset(paths[False]) as a, netCDF4.Dataset(paths[True]) as b:
+        for name in a.variables:
+            assert a[name].dtype == b[name].dtype
+            assert a[name].filters() == b[name].filters()
+            assert a[name].chunking() == b[name].chunking()
+
+
+@pytest.mark.parametrize(  # type: ignore[misc]
+    "frames, zlib, chunk",
+    [(12, True, 3), (180, True, 30), (720, True, 90), (720, False, 720)],
+)
+def test_lazy_output_is_written_in_whole_netcdf_chunks(
+    frames: int, zlib: bool, chunk: int
+) -> None:
+    """The chunk length netCDF gives a Paris-sized field (896 x 768 x 32), as in
+    the written files: a lazy state is written in blocks of exactly that, or in
+    one block when uncompressed (contiguous)."""
+    import dask.array
+    import xarray
+
+    script = load_script("scripts/surrogate/generate_data.py")
+    shape = (frames, 32, 768, 896)
+    state = xarray.Dataset(
+        {
+            name: (
+                ("time", "zt", "yt", "xt"),
+                dask.array.zeros(shape, dtype=np.float32, chunks=(10, *shape[1:])),
+            )
+            for name in "uvw"
+        }
+    )
+    encoding = {name: {"zlib": zlib} for name in "uvw"}
+    assert script._netcdf_time_chunk(state, encoding) == chunk
+
+
 def _seed_ensemble_corpus(root: pathlib.Path) -> pathlib.Path:
     """A reference corpus as the archived generator wrote it: two test samples."""
     import xarray
