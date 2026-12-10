@@ -82,6 +82,8 @@ gfortran = {version=">=15.2.0", channel="conda-forge"}
 fftw = {version=">=3.3.8.0", channel="conda-forge"}
 openmpi = {version=">=4.1.0", channel="conda-forge"}
 nco = {version=">=5.3.6", channel="conda-forge"}
+# Streams large fielddumps frame block by frame block (lazy_output).
+dask-core = {version=">=2025.1", channel="conda-forge"}
 
 [tool.pixi.feature.lbm.dependencies]
 fftw = {version=">=3.3.10", channel="conda-forge"}

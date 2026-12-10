@@ -18,6 +18,10 @@ One simulation per sample, each with its own inflow trajectory
 Samples on the same geometry share one prepared model and run one after the
 other; shards split the geometries between independent jobs.
 
+Long uDALES runs: `model.forward_model.lazy_output=true` streams each state to
+disk in blocks of netCDF's own time chunk instead of loading the whole run, so
+the post-processing memory scales with that chunk, not the run length.
+
 Resumable: a sample already on disk is skipped, so rerunning after a crash, or
 with a larger `num_train`, only runs what is missing.
 
@@ -132,9 +136,25 @@ def run(cfg: DictConfig) -> None:
                         int(data.seed) * 100_003 + sample.member
                     )
                 turbulence = _inlet_turbulence_attrs(cfg, model)
-                state = model(state=None, params=member)
+                # uDALES `lazy_output`: the state still reads the fielddumps,
+                # so write it before cleaning the output (as __call__ would
+                # after loading), one block at a time.
+                lazy = getattr(model, "lazy_output", False)
+                if lazy:
+                    state = model.run_single(state=None, params=member)
+                else:
+                    state = model(state=None, params=member)
                 state.attrs.update(geometry=name, spinup_time_s=spinup, **turbulence)
-                _save(cfg, model, state, member, *_paths(out_dir, sample))
+                if lazy:
+                    import dask
+
+                    try:
+                        with dask.config.set(scheduler="synchronous"):
+                            _save(cfg, model, state, member, *_paths(out_dir, sample))
+                    finally:
+                        clean_outputs(cfg.model.name, model)
+                else:
+                    _save(cfg, model, state, member, *_paths(out_dir, sample))
                 print(f"  {sample.split} sample {sample.index}")
         except Exception:  # one bad geometry must not cost the rest of the job
             traceback.print_exc()
@@ -593,10 +613,45 @@ def _save(
         coords={"time": times},
     )
 
+    encoding = _encoding(state, cfg.data.state_encoding)
+    if state.chunks:  # lazy uDALES output: write each netCDF chunk once
+        state = state.chunk({"time": _netcdf_time_chunk(state, encoding)})
     state_path.parent.mkdir(parents=True, exist_ok=True)
     param_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(state, state_path, _encoding(state, cfg.data.state_encoding))
+    _write_atomic(state, state_path, encoding)
     _write_atomic(params, param_path, {})
+
+
+def _netcdf_time_chunk(state: xarray.Dataset, encoding: dict) -> int:
+    """Frames per chunk netCDF gives the state's time-dependent fields.
+
+    A lazy state written in shorter blocks has each compressed chunk read,
+    decompressed and recompressed once per block: at 720 frames (90-frame
+    chunks, 10-frame blocks) post-processing ran ~3x slower than the solver.
+    Probed on an empty file with the same shapes, so the default chunking the
+    write gets is unchanged. Uncompressed fields are contiguous: one block.
+    """
+    import netCDF4
+
+    timed = [n for n, da in state.data_vars.items() if "time" in da.dims]
+    chunks: list[int] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        with netCDF4.Dataset(pathlib.Path(tmp) / "probe.nc", "w") as nc:
+            for dim in {d for n in timed for d in state[n].dims}:
+                nc.createDimension(dim, state.sizes[dim])
+            for name in timed:
+                chunking = nc.createVariable(
+                    name,
+                    state[name].dtype,
+                    state[name].dims,
+                    zlib=bool(encoding.get(name, {}).get("zlib", False)),
+                ).chunking()
+                chunks.append(
+                    int(state.sizes["time"])
+                    if chunking == "contiguous"
+                    else int(chunking[state[name].dims.index("time")])
+                )
+    return max(chunks)
 
 
 def _udales_blanking(model: Any, state: xarray.Dataset) -> np.ndarray:

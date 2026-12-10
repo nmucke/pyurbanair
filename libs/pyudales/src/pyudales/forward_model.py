@@ -343,6 +343,7 @@ class ForwardModel(BaseForwardModel):
         bounds: DomainBounds | None = None,
         matlab_bin: Optional[pathlib.Path] = None,
         save_only_last_timestep: bool = False,
+        lazy_output: bool = False,
         output_frequency: Optional[float] = None,
         params: Optional[xarray.Dataset] = None,
         results_dir: Optional[pathlib.Path] = None,
@@ -380,6 +381,12 @@ class ForwardModel(BaseForwardModel):
                 Domain lengths are written to xlen/ylen/zsize in namoptions.
             matlab_bin: The path to the MATLAB binary; only MATLAB preprocessing needs it.
             save_only_last_timestep: If True, only the last timestep will be saved. Overwrites save_frequency.
+            lazy_output: If True, a cold-start ``run_single`` returns the state
+                backed by dask (one frame per block), still reading the
+                fielddumps, instead of loading it: a caller that writes it out
+                block by block before ``_clean_output`` never holds the whole
+                run in memory (scripts/surrogate/generate_data.py). Warm starts
+                and ``__call__`` load it as usual.
             output_frequency: The frequency at which the output will be saved.
             params: The parameters of the forward model.
                 Currently, we only support the following parameters:
@@ -487,6 +494,7 @@ class ForwardModel(BaseForwardModel):
 
         # Save only the last timestep
         self.save_only_last_timestep = save_only_last_timestep
+        self.lazy_output = lazy_output
 
         # Save frequency
         if save_only_last_timestep:
@@ -1419,7 +1427,9 @@ class ForwardModel(BaseForwardModel):
                     template_file = self.warmstart_template_file
                 self._prepare_warmstart(state, template_file=template_file)
                 self._run_executable()
-                result = self._load_and_postprocess_state()
+                # Loaded now: the cleanup below deletes the fielddumps a lazy
+                # state (``lazy_output``) would still read.
+                result = self._load_and_postprocess_state().load()
                 self._record_discrepancy(result)
                 # Capture the carry (newest restart by mtime) before the
                 # timestamp-based cleanup, which would otherwise keep the
@@ -1496,14 +1506,18 @@ class ForwardModel(BaseForwardModel):
         never produced. Reading rank 0 alone then yields a single strip.
 
         Strategy: prefer a genuine merged file if one exists; otherwise stitch
-        the per-rank slabs ourselves along the (x-only) decomposition.
+        the per-rank slabs ourselves along the (x-only) decomposition. With
+        ``lazy_output`` the files are opened as dask arrays, one frame per
+        block, and nothing is read until the caller computes or writes the
+        state (which may rechunk it).
         """
         out_dir = self.dirs.output_dir / self.dirs.experiment_name
         expnr = self.dirs.experiment_name
+        chunks = {"time": 1} if self.lazy_output else None
 
         merged_file = out_dir / f"fielddump.{expnr}.nc"
         if merged_file.exists():
-            return xarray.open_dataset(merged_file, engine="netcdf4")
+            return xarray.open_dataset(merged_file, engine="netcdf4", chunks=chunks)
 
         per_rank = sorted(out_dir.glob(f"fielddump.*.*.{expnr}.nc"))
         if not per_rank:
@@ -1515,10 +1529,16 @@ class ForwardModel(BaseForwardModel):
 
         if len(per_rank) == 1:
             # Single rank -> the lone slab already spans the full domain.
-            return xarray.open_dataset(per_rank[0], engine="netcdf4")
+            return xarray.open_dataset(per_rank[0], engine="netcdf4", chunks=chunks)
 
-        slabs = [xarray.open_dataset(f, engine="netcdf4") for f in per_rank]
-        return self._stitch_x_decomposition(slabs)
+        slabs = [
+            xarray.open_dataset(f, engine="netcdf4", chunks=chunks) for f in per_rank
+        ]
+        state = self._stitch_x_decomposition(slabs)
+        if chunks:
+            # One chunk across x per frame, not one per rank's slab.
+            state = state.chunk({d: -1 for d in ("xt", "xm") if d in state.dims})
+        return state
 
     @staticmethod
     def _stitch_x_decomposition(slabs: list) -> xarray.Dataset:

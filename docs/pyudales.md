@@ -157,6 +157,24 @@ fields. The stitch instead iterates over `("xt", "xm")` and concatenates each
 group of variables along the single x-dimension it actually carries, then merges
 the two groups. See `ForwardModel._stitch_x_decomposition`.
 
+**Streaming long runs (`lazy_output`).** Loading, stitching and interpolating
+hold every frame at once, spin-up frames included. At 896 x 768 x 32 that is
+~1.4 GiB per saved frame: 241 GiB for 180 frames, ~1 TiB for 720. With
+`model.forward_model.lazy_output=true` the fielddumps are opened as dask arrays,
+one frame per block, and a cold-start `run_single` returns that lazy state. A
+caller that writes it before the output is cleaned never holds the whole run.
+`scripts/surrogate/generate_data.py` does this: it rechunks the state to
+netCDF's own time chunk (`_netcdf_time_chunk`; the whole run if uncompressed)
+and writes it with dask's synchronous scheduler, so memory per write block
+scales with that chunk (90 frames at 720 for this grid), not with the run
+length. Writing in shorter blocks rewrites every compressed chunk once per
+block: with 10-frame blocks a 720-frame Paris run wrote ~7 GB/h and could not
+finish in 18 h. The file is the same as from the loaded state
+(`tests/scripts/test_surrogate.py::test_lazy_output_writes_the_same_sample`).
+Warm starts load the state before their cleanup deletes the fielddumps, and
+`__call__` still loads it, so other callers are unaffected. The default `false`
+keeps the in-memory path.
+
 **Stale fielddump padding.** A failed worker can leave partial fielddumps (including
 files from an older grid) because the normal post-run cleanup is not reached.
 `run_single` therefore calls `clean_output_dir` at the start of every attempt,

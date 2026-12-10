@@ -18,6 +18,11 @@ forward_model:
   matlab_bin: null
   ncpu: 1
   save_only_last_timestep: false
+  # true: run_single returns the state as dask arrays still reading the
+  # fielddumps instead of loading it. Only for callers that write the state
+  # before the output is cleaned (scripts/surrogate/generate_data.py), so a
+  # long run never sits in memory at once.
+  lazy_output: false
   verbose: false
   # Shared with pypalm (configs/common.yaml `flow`), like the profile, nudging
   # and inlet-turbulence values below.

@@ -115,6 +115,64 @@ def test_run_single_cleans_output_before_staging_warmstart(
     assert not stale_fielddump.exists()
 
 
+def test_lazy_warm_start_returns_a_loaded_state(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `lazy_output`, a warm start still returns a loaded state: its
+    cleanup deletes the fielddumps a lazy one would read."""
+    import numpy as np
+    import pyudales.forward_model as forward_model_module
+    from pyudales.forward_model import ForwardModel
+    from xarray.backends.file_manager import FILE_CACHE
+
+    dirs = _make_dirs(tmp_path, "000")
+    fielddump = dirs.output_dir / dirs.experiment_name / "fielddump.000.nc"
+
+    model = ForwardModel.__new__(ForwardModel)
+    model.dirs = dirs
+    model.lazy_output = True
+    model.bounds = None
+    model._output_nx = None
+    model.output_frequency = 1.0
+    model._simulation_time = 3.0
+    model._discrepancy_metadata = None
+    model.model_discrepancy = {"enabled": False}
+    model._discrepancy_defaults = {}
+    model._elapsed_time = 0.0
+    model.spinup_time = 0.0
+    model.inlet_turbulence = {}
+    model.warmstart_template_file = None
+    monkeypatch.setattr(model, "prepare_solver", lambda **kwargs: None)
+    monkeypatch.setattr(model, "_apply_inflow_settings", lambda *a, **k: None)
+    monkeypatch.setattr(model, "_window_runtime", lambda warm_start: 3.0)
+    monkeypatch.setattr(model, "_rewrite_runtime", lambda runtime: None)
+    monkeypatch.setattr(model, "_ensure_warmstart_template", lambda: None)
+    monkeypatch.setattr(model, "_prepare_warmstart", lambda *a, **k: None)
+    monkeypatch.setattr(
+        model,
+        "_run_executable",
+        lambda: xarray.Dataset(
+            {"u": (("time", "xm"), np.ones((3, 2)))}, coords={"time": [1.0, 2, 3]}
+        ).to_netcdf(fielddump),
+    )
+    monkeypatch.setattr(
+        forward_model_module, "read_elapsed_time", lambda dirs, default: default
+    )
+    monkeypatch.setattr(forward_model_module, "set_trestart", lambda dirs: None)
+    monkeypatch.setattr(forward_model_module, "fetch_carry", lambda dirs: None)
+    monkeypatch.setattr(forward_model_module, "store_carry", lambda dirs: None)
+    monkeypatch.setattr(
+        forward_model_module, "remove_old_warmstart_files", lambda dirs: None
+    )
+
+    result = model.run_single(state=xarray.Dataset({"u": ("time", [0.0])}))
+
+    assert not fielddump.exists()
+    FILE_CACHE.clear()  # no open handle may stand in for the deleted file
+    assert result["u"].chunks is None
+    assert float(result["u"].sum()) == 6.0
+
+
 def test_config_exports_preserve_paths_without_shell_evaluation(
     tmp_path: pathlib.Path,
 ) -> None:
