@@ -93,7 +93,16 @@ outputs/
 latex/
 local_files/
 manuscripts/
-papers/
+# papers/: only the code of the SCALES paper experiments is tracked (scripts,
+# configs, tests, docs); its results*/ folders and caches stay local.
+papers/*
+!papers/SCALES_experiments/
+papers/SCALES_experiments/*
+!papers/SCALES_experiments/*.py
+!papers/SCALES_experiments/*.md
+!papers/SCALES_experiments/requirements-vis3d*.txt
+!papers/SCALES_experiments/configs/
+!papers/SCALES_experiments/tests/
 
 # Ground truth simulations
 ground_truth/*

@@ -1,0 +1,567 @@
+# Shared config for the SCALES paper experiments (autoencoder, generator and
+# time-stepper rollouts).
+# Paths are relative to the repository root; run every script from there.
+
+device: cuda
+seed: 0
+split: test
+data_dir: training_data/pyudales_realistic
+
+# Where the compute scripts write their NetCDF/JSON results, and where the
+# plotting and table scripts write into the manuscript.
+results_dir: papers/SCALES_experiments/results
+figures_dir: manuscripts/SCALES-Surrogate-for-City-scale-Atmospheric-Large-Eddy-Simulations/figures/results
+tables_dir: manuscripts/SCALES-Surrogate-for-City-scale-Atmospheric-Large-Eddy-Simulations/tables
+
+autoencoder:
+  # Autoencoder accuracy (compute_ae.py, plot_ae.py): every model on every
+  # dataset; results in {results_dir}/ae/<model folder name>/<dataset>/.
+  # The first model is the SCALES autoencoder (bold / teal in the figures).
+  models:
+    - model_weights/tadpole_ae_b_realistic
+    - model_weights/tadpole_ae_s_realistic
+  # Display names (tables, legends), by model folder name.
+  labels:
+    tadpole_ae_b_realistic: B
+    tadpole_ae_s_realistic: S
+  # Test split of each dataset; snapshots per trajectory evenly spaced in time
+  # (null: all). Barcelona is never seen by the autoencoder (zero-shot).
+  datasets:
+    urbantales:
+      data_dir: training_data/pyudales_realistic
+      title: UrbanTALES test
+      snapshots_per_trajectory: null
+    barcelona:
+      data_dir: training_data/pyudales_barcelona_finetune_test
+      title: Barcelona (zero-shot)
+      snapshots_per_trajectory: 120
+  # Only the first n trajectories per dataset (null: all; quick checks).
+  max_trajectories: null
+  # Decode in this spatial mode instead of the trained one (e.g. local_blend;
+  # null: trained mode). Use a separate results_dir to keep both.
+  decode_spatial_mode: null
+  # Whole snapshots are reconstructed one at a time to fit a 24 GB GPU, under
+  # the campaign's shared GPU flock (null: no lock).
+  batch_size: 1
+  max_internal_batchsize: null
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Right-closed wall-distance bins (m; a last bin to infinity is added) and
+  # the cells per snapshot sampled for the predicted-vs-true densities.
+  wall_distance_edges_m: [0, 4, 8, 12, 16, 24, 32, 48, 64, 96]
+  hist_values_per_snapshot: 2000
+  # Used by plot_rollout.py: the top of the x-z planes shown (m).
+  plot:
+    rows_per_page: 5
+    vertical_z_max_m: 80.0
+
+# Autoencoder ablations (compute_ae_ablation.py, plot_ae_ablation.py): spatial
+# modes, cost, equal-compression baselines, latent statistics, training curves.
+autoencoder_ablation:
+  models:
+    S: model_weights/tadpole_ae_s_realistic
+    B: model_weights/tadpole_ae_b_realistic
+  # Test splits evaluated (same evenly spaced snapshots for every variant);
+  # keys as in compute_ae.py (its pooled |U| range is read for the PSNR).
+  datasets:
+    urbantales: training_data/pyudales_realistic
+    barcelona: training_data/pyudales_barcelona_finetune_test
+  snapshots_per_trajectory: 12
+  # Stages run by one call: modes, deployed, latent, baselines, pod, timing,
+  # summarize.
+  stages: [modes, deployed, latent, baselines, summarize]
+  # GPU flock held per trajectory (null: none).
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Spatial-mode variants: name -> [spatial_mode, halo_size].
+  modes:
+    local: [local, 0]
+    # local, then half-tile-shifted tiles of the decoded field re-encoded,
+    # decoded and blended in (TadpoleAE.blend_shifted_tilings); same weights.
+    local_blend: [local_blend, 0]
+    global: [global, 0]
+  # The autoencoder as deployed in the time-steppers (adapted encoder and
+  # decoder, the stepper's spatial mode), y-periodic as in the rollouts.
+  deployed:
+    S: model_weights/dft_s_realistic
+    B: model_weights/dft_b_realistic
+  deployed_periodic_y: true
+  # Encoder/decoder crops per call tried in turn after an out-of-memory error
+  # (all at once first; the results do not depend on it).
+  fallback_max_internal_batchsize: {local: [96, 24], local_blend: [96, 24], global: [1]}
+  latent:
+    # Latent tokens (per component and snapshot) kept for the histograms.
+    tokens_per_snapshot: 64
+    # Decoder robustness: Gaussian noise of eps x per-channel latent std, and
+    # one posterior sample, on the first n snapshots of each trajectory's subset.
+    perturb_eps: [0.01, 0.03, 0.1, 0.3, 1.0]
+    perturb_snapshots_per_trajectory: 4
+  baselines:
+    # Pooling factors (z, y, x) and DCT kept fractions per axis, per
+    # compression ratio (8: size B, 16: size S); the best variant is reported.
+    pool_factors:
+      8: [[2, 2, 2]]
+      16: [[2, 2, 4], [2, 4, 2], [4, 2, 2]]
+    # Per-tile POD (stage pod), fitted leave-one-trajectory-out on test
+    # snapshots not in the evaluated subset (the training split is not local).
+    # `bulk_dir` holds its Gram matrices and the cached evaluated states.
+    pod:
+      fit_snapshots_per_trajectory: 24
+      tiles_per_snapshot: 128
+      bulk_dir: /export/scratch2/ntm/scales_campaign/ae_ablation
+  timing:
+    # Reference grid: snapshot 0 of this dataset's first trajectory (32x224x224
+    # for Barcelona); larger domains tile it periodically in y and x.
+    reference: barcelona
+    sizes_xy: [64, 128, 192, 256, 320, 384, 512, 640, 768, 1024]
+    warmup: 1
+    repeats: 3
+
+generator:
+  # Spin-up generator results (compute_fm.py, plot_fm.py); results in
+  # {results_dir}/fm/. Stages run by one call (see compute_fm.py).
+  model_dir: model_weights/lg_b_realistic
+  stages: [trajectories, barcelona, timing, summarize]
+  # Spatial mode the frozen AE decodes in (generated states and the AE
+  # reconstructions alike); null -> the AE's trained mode (local).
+  decode_spatial_mode: local_blend
+  # Snapshots per test trajectory, evenly spread away from the ends, and the
+  # noise seeds (draws) per snapshot; every source has 12 samples per seed.
+  snapshots_per_trajectory: 12
+  num_noise_seeds: 4
+  batch_size: 4
+  # ODE sampler and steps of the main results; num_steps null -> the model's
+  # trained default (50, explicit Euler as in the paper).
+  sampler: euler
+  num_steps: null
+  # Step sweep (seed-0 draws), per sampler; Heun costs 2 velocity evaluations
+  # per step, so heun k matches euler 2k.
+  sweep:
+    euler: [1, 2, 5, 10, 25, 50, 100]
+    heun: [1, 5, 25, 50]
+  # Only the first n test trajectories (null -> all; for quick checks).
+  max_trajectories: null
+  # Real reference: the same snapshots shifted by k saved steps (5 s each), an
+  # independent realisation under nearly the same inflow; `reference_offset`
+  # is the one in the tables.
+  reference_offsets: [1, 6, 12]
+  reference_offset: 6
+  # Fluid cells per level whose values are kept (same cells for every
+  # source) for W1 and the densities, and the density bins.
+  values_per_level: 100
+  n_bins: 80
+  # Figure snapshot (figures.time_index): draws for the per-cell std (the
+  # first `figure_draws_kept` stored as planes), the half-width (saved steps)
+  # of the real window, and the stored plane heights (m).
+  figure_draws: 8
+  figure_draws_kept: 3
+  diversity_window: 12
+  slice_heights_m: [2.0, 10.0, 30.0, 50.0]
+  # The Barcelona snapshot of the combined field figure (zero-shot; same as
+  # autoencoder_fields.setups.barcelona).
+  barcelona:
+    data_dir: training_data/pyudales_barcelona_finetune_test
+    trajectory: 0
+    time_index: 360
+    draws: 3
+  timing:
+    warmup: 1
+    repeats: 5
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Full latent token moments (19 MB per trajectory) for the latent spectrum.
+  bulk_dir: /export/scratch2/ntm/scales_campaign/fm-statistics/latents
+
+# Generator vs the uDALES seed ensemble (compute_fm_ensemble.py,
+# plot_fm_ensemble.py): per test geometry, 63-64 uDALES members that differ
+# only in their seeds vs `num_draws` generator draws with the same conditioning.
+generator_ensemble:
+  model_dir: model_weights/lg_b_realistic
+  # Spatial mode the frozen AE decodes in (generated states and the AE
+  # reconstructions alike); null -> the AE's trained mode (local).
+  decode_spatial_mode: local_blend
+  ensemble_dir: training_data/pyudales_realistic_seed_ensemble
+  # Reference sample indices (null: every sample of ensemble_dir).
+  samples: null
+  stages: [generate, conditioning, metrics, summarize]
+  num_draws: 64
+  sampler: euler
+  # Euler steps; null -> the model's trained default (50).
+  num_steps: null
+  batch_size: 2
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Draws and AE reconstructions (.npy, ~2-3 GB per geometry) for CPU reruns.
+  cache_dir: /export/scratch2/ntm/scales_campaign/fm_ensemble
+  # Fixed fluid points (where the members vary) for CRPS and rank histograms.
+  num_points: 30000
+  rank_bins: 8
+  # Height bands of the points: ground z <= ground_band_m, canopy up to the
+  # tallest building, above; right-closed wall-distance bins (m, + infinity).
+  ground_band_m: 10.0
+  wall_distance_edges_m: [0, 4, 8, 16, 32]
+  # Random half/half splits of the members (floor, like-for-like, convergence).
+  num_splits: 8
+  ensemble_sizes: [2, 4, 8, 16, 32]
+  # Planes stored (horizontal, nearest cell centres, m); the x-z plane runs
+  # through the tallest building.
+  heights_m: [2.0, 10.0, 30.0]
+  # Two-point correlations of the ensemble fluctuations along x and y.
+  correlation_heights_m: [2.0, 10.0, 30.0, 62.0]
+  correlation_max_lag_cells: 40
+  # Bulk values: pedestrian level (z = 2 m) and this above-canopy band (m).
+  above_band_m: [60.0, 100.0]
+  # Response to conditioning: constant-history sweeps on these samples,
+  # `draws` draws per condition (the first draws' noise, shared by all
+  # conditions), within the training range (5-10 m/s, -45 to 45 deg).
+  conditioning:
+    samples: [0, 3]
+    draws: 8
+    speeds: [5.0, 6.25, 7.5, 8.75, 10.0]
+    angles: [-45.0, -22.5, 0.0, 22.5, 45.0]
+  # Figures: the geometry of the map figure and its zoom window (cells y, x).
+  plot:
+    map_sample: 3
+    map_heights_m: [2.0]
+
+# Generator figures (plot_fm.py): the snapshot shown (index into each
+# trajectory, = autoencoder_fields.setups.realistic.time_index), the heights
+# of the sample figure (m) and its trajectories (rows, each with an x-z plane).
+figures:
+  time_index: 60
+  heights_m: [30.0]
+  sample_trajectories: [0, 3]
+
+# Qualitative autoencoder reconstructions (compute_ae_fields.py,
+# plot_ae_fields.py): one whole snapshot per trajectory, stored on planes.
+autoencoder_fields:
+  models:
+    B: model_weights/tadpole_ae_b_realistic
+    S: model_weights/tadpole_ae_s_realistic
+  # Reconstructs every listed trajectory; the others only `compare_trajectories`.
+  main_model: B
+  # Decode in this spatial mode instead of the trained one (null: trained mode).
+  decode_spatial_mode: null
+  # Horizontal planes (nearest cell centres, m).
+  heights_m: [2.0, 10.0, 18.0, 30.0, 50.0, 90.0]
+  # trajectories: indices into the `split` (null: all); time_index: snapshot.
+  setups:
+    realistic:
+      data_dir: training_data/pyudales_realistic
+      trajectories: null
+      time_index: 60
+      compare_trajectories: [0, 3]
+    barcelona:
+      data_dir: training_data/pyudales_barcelona_finetune_test
+      trajectories: null
+      time_index: 360
+      compare_trajectories: [0, 1]
+  plot:
+    # Main-text figure: (setup, trajectory) per row, the height (m) shown, and
+    # the zoom window (y0, x0, size) in metres of each row (null: automatic).
+    main_cases: [[realistic, 3], [barcelona, 0]]
+    main_height_m: 2.0
+    main_zoom_m: [null, null]
+    zoom_size_m: 160.0
+    # Panel height (in; the crop width fills 6.75 in) and the empty columns
+    # for the generator draws (plot_fm.py fills them).
+    main_panel_h_in: 0.98
+    main_slots: 2
+    # Error colour limit (+-, m/s) of |u|.
+    error_m_s: 0.5
+
+# Time-stepper analysis beyond the 50-step comparison (compute_rollout_extra.py,
+# plot_rollout_extra.py): long rollouts, cost, inference ablations, the
+# generator-initialised pipeline, start-frame sensitivity. Results in
+# {results_dir}/rollout_extra/, per-rollout reductions in `bulk_dir`.
+rollout_extra:
+  stages: [truth, long, cost, inlet, generated, starts, ablation, summarize]
+  bulk_dir: /export/scratch2/ntm/scales_campaign/step-analysis
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Common start frame (frame 1: the baselines take two input frames); the
+  # run-level settings and the per-architecture defaults (configs/comparison.yaml
+  # `model_defaults`: DFT replace-mode inlet turbulence, y-periodic).
+  start: 1
+  # Replace mode for every model (as the core comparison): the forcing replaces
+  # each prediction's own fluctuations where the frame's new inflow reached.
+  inlet_turbulence: {enabled: true, seed: null, apply: output, mode: replace, ramp_width: 4}
+  periodic_y: true
+  pedestrian_level: 0
+  # Late window: the last `late_blocks` of `blocks` equal lead blocks; the
+  # sampling floor compares uDALES' first `late_blocks` blocks with its late window.
+  setups:
+    realistic:
+      title: UrbanTALES test
+      data_dir: training_data/pyudales_realistic
+      trajectories: null
+      blocks: 2
+      late_blocks: 1
+      map_trajectory: 3
+      models:
+        SCALES: model_weights/dft_b_realistic
+        SCALES-S: model_weights/dft_s_realistic
+        Local-FNO: model_weights/local_fno_realistic
+        SSRolling: model_weights/ssrolling_realistic
+    barcelona:
+      title: Barcelona
+      data_dir: training_data/pyudales_barcelona_finetune_test
+      trajectories: null
+      blocks: 6
+      late_blocks: 3
+      map_trajectory: 0
+      # SCALES is not fine-tuned on Barcelona: zero-shot; the baselines are.
+      zero_shot: [SCALES]
+      models:
+        SCALES: model_weights/dft_b_realistic
+        Local-FNO: model_weights/local_fno_barcelona
+        SSRolling: model_weights/ssrolling_barcelona
+        SCALES (fine-tuned): model_weights/dft_b_barcelona
+        SCALES-S (fine-tuned): model_weights/dft_s_barcelona
+  # Paris (paris.py; every model zero-shot, trained on UrbanTALES only): three
+  # uDALES runs of one domain (768 x 896 x 32 cells) that differ only in their
+  # random seeds, one trajectory each, stored as the `split` of its data folder.
+  # Kept apart from `setups`: the rollouts were run on Snellius (reductions
+  # traj_00.nc and full fields traj_00_fields.nc in {bulk_dir}/<case>/<folder>/).
+  paris:
+    title: Paris
+    split: train
+    # The 3600 s runs (720 frames, 718 leads); the case names are the folders under bulk_dir.
+    cases:
+      paris_3600s_seed151: training_data/pyudales_paris_3600s_seed151
+      paris_3600s_seed162: training_data/pyudales_paris_3600s_seed162
+      paris_3600s_seed169: training_data/pyudales_paris_3600s_seed169
+    # The case of the field and 3D figures.
+    map_case: paris_3600s_seed151
+    # Subdomains (y0, x0 of the lower-left corner and the side, m) drawn at the
+    # scale of the UrbanTALES and Barcelona domains (896 m); the first is the
+    # one shown where a figure has room for one.
+    zooms:
+      A: [1152.0, 1536.0, 896.0]  # the Seine, the Louvre and the blocks north of it
+      B: [2048.0, 1280.0, 896.0]  # dense blocks with radial streets
+    blocks: 2
+    late_blocks: 1
+    # Display name -> folder; start states of SCALES and SCALES-S (one generator draw).
+    models:
+      SCALES-S: SCALES-S (zero-shot)
+      SCALES: SCALES (zero-shot)
+      SSRolling: SSRolling (zero-shot)
+      Local-FNO: Local-FNO (zero-shot)
+    starts:
+      SCALES: {generated: generated__SCALES (zero-shot)_draw0, cold: cold__SCALES (zero-shot)}
+      SCALES-S: {generated: generated__SCALES-S (zero-shot)_draw0}
+  # Start-frame sensitivity: `max_steps` leads from each start frame.
+  starts:
+    setup: realistic
+    frames: [1, 21, 41, 61]
+    max_steps: 50
+    models: [SCALES, Local-FNO, SSRolling]
+  # Inference ablations (full trajectories): label -> model + setting overrides.
+  ablation:
+    setup: realistic
+    variants:
+      SCALES/no-inlet: {model: SCALES, inlet_turbulence: {enabled: false}}
+      SCALES/add-inlet: {model: SCALES, inlet_turbulence: {mode: add}}
+      SCALES/non-periodic: {model: SCALES, periodic_y: false}
+      Local-FNO/no-inlet: {model: Local-FNO, inlet_turbulence: {enabled: false}}
+      SSRolling/no-inlet: {model: SSRolling, inlet_turbulence: {enabled: false}}
+    # The SCALES autoencoder ceiling: compute_ae.py's per-snapshot errors.
+    ae_results: ae/tadpole_ae_b_realistic
+  # Inlet-turbulence fairness matrix: every model under every mode (inlet
+  # turbulence overrides of configs/comparison.yaml), `max_steps` leads; the
+  # `fresh_seed` variants draw a new realisation (seed) in each model's default mode.
+  inlet:
+    setup: realistic
+    max_steps: 50
+    models: [SCALES, Local-FNO, SSRolling]
+    modes:
+      "off": {enabled: false}
+      add: {enabled: true, mode: add}
+      replace: {enabled: true, mode: replace}
+    fresh_seed: 0
+  # SCALES started from a generator sample instead of uDALES' start frame.
+  generated:
+    generator: model_weights/lg_b_realistic
+    stepper: SCALES
+    num_steps: null  # Euler steps; null: the generator's default (50)
+    draws: {realistic: 2, barcelona: 1}
+    trajectories: {realistic: null, barcelona: null}
+  # Stage `cold` (run only when listed in `stages`): the steppers started from
+  # uDALES' own cold-start field (rest + its +-randu random perturbation) in
+  # place of uDALES' start frame; trajectories per setup (null: all).
+  cold:
+    steppers: [SCALES, SCALES (fine-tuned)]
+    trajectories: {realistic: null, barcelona: null}
+  cost:
+    warmup: 2
+    repeats: 10
+    # Barcelona's start state tiled periodically to n x n cells in y and x.
+    sizes_xy: [128, 224, 320, 448, 640, 896]
+    # Extra models timed on a setup's grid (not rolled out there).
+    extra: {barcelona: {SCALES-S: model_weights/dft_s_realistic}}
+
+# Time-stepper rollouts (compute_rollout.py, plot_rollout.py): SCALES against
+# the published baselines on every `split` trajectory of each setup, all from
+# the same start frame, through scripts/surrogate_comparison (definitions in
+# its metrics_reference.pdf). The run dir of setup <s> is
+# {results_dir}/rollout/<s>/; its `rollouts` is a symlink into `bulk_dir`.
+rollout:
+  # Stages of one call: rollouts (GPU, per trajectory and training-data group
+  # under `gpu_lock`, resumable), score (CPU, per trajectory, cached; then
+  # the pooled metrics.yaml / metrics.nc), skill (CPU: nRMSE in % of U_in,
+  # ACC about the full-trajectory mean, the time-mean reference and floors).
+  stages: [rollouts, score, skill]
+  # Lead steps (5 s each) after the start frame; null: to each trajectory's end.
+  max_steps: 50
+  # Where the full rollout fields go (~20 MB per lead step, model, trajectory).
+  bulk_dir: /export/scratch2/ntm/scales_campaign/step-rollout
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Scoring processes (each holds one trajectory's truth and one rollout).
+  workers: 4
+  # Run-level settings of configs/comparison.yaml, the same for every model:
+  # the truth run's own uDALES inlet turbulence (seed null) in mode replace
+  # (in place of the prediction's own fluctuations about its y-mean where the
+  # frame's new inflow reached, blended back over `ramp_width` columns; each
+  # model's best mode), stored and fed back; every model y-periodic. SCALES'
+  # comparison.yaml `model_defaults` (replace, periodic y) then changes
+  # nothing. The earlier add-mode baseline rollouts are kept in
+  # {bulk_dir}/<setup>/rollouts_add_mode_baselines/.
+  inlet_turbulence:
+    enabled: true
+    seed: null
+    apply: output
+    mode: replace
+    ramp_width: 4
+  periodic_y: true
+  # The comparison metric settings (configs/comparison.yaml `metrics`) pinned here.
+  metrics:
+    acc_threshold: 0.5
+    pedestrian_level: 0       # z index (cell centre 2 m) of the pedestrian-level scores
+    snapshot_leads: [1, 10, 25, -1]   # leads of the PDFs (-1: the last)
+    horizons: [1, 5]          # table lead windows in units of the integral time T
+    max_pdf_values: 200000
+  # Leads of the stored slices (fields at two levels and an x-z plane) of the
+  # `figure_samples`, and the fixed leads of the main table / the error-vs-wall
+  # distance and height figure.
+  slice_leads: [1, 10, 25, 50]
+  table_leads: [10, 50]
+  # plot_rollout.py: models left out of the main table / figures (by base
+  # display name) and of the Barcelona full / per-trajectory tables; the main
+  # figure's snapshot case (setup, trajectory), its models and lead; the leads
+  # of the main table's nRMSE columns; the leads of the slice and
+  # wall-distance figures; the lead of the spectra; per setup the trajectory
+  # and models of the slice and time-mean-speed figures.
+  plot:
+    main_exclude: [SCALES-S]
+    full_exclude: {barcelona: [SCALES-S]}
+    main_case: [realistic, 0]
+    main_models: [SCALES, SSRolling, Local-FNO]
+    main_lead: 10
+    main_table_leads: [5, 10]
+    slice_leads: [10, 50]
+    spectra_lead: 50
+    # rollout_training.tex: readable names of the folders a training stage
+    # started from (as recorded in the model folders' `pretrained_dir`).
+    init_names:
+      dft_b_sum_k3_scratch_cont: earlier SCALES stage
+      dft_s_realistic_cont: earlier SCALES-S stage
+      ssrolling_roll1_realistic: Roll-1 model
+      local_fno_realistic: pre-trained Local-FNO
+      ssrolling_tl_roll3_realistic: pre-trained SSRolling
+    slice_cases:
+      realistic: {sample: 3, models: [SCALES, SSRolling, Local-FNO]}
+      barcelona:
+        sample: 0
+        models: [SCALES (zero-shot), SSRolling (zero-shot), SSRolling (fine-tuned), Local-FNO (fine-tuned)]
+  # Per setup: title (table block), data folder (its split `split`), uDALES wall
+  # time per output interval [s] for the speedup column (null: no speedup), the
+  # trajectories (indices into the split) of the slice figures (unseen layouts
+  # first), and the models: display name, folder, regime (pre-trained /
+  # zero-shot / fine-tuned). On Barcelona every model runs zero-shot and
+  # fine-tuned on pyudales_barcelona_finetune.
+  setups:
+    realistic:
+      title: UrbanTALES test (pre-trained)
+      data_dir: training_data/pyudales_realistic
+      solver_seconds_per_step: null
+      figure_samples: [0, 3]
+      models:
+        - {name: SCALES, dir: model_weights/dft_b_realistic, regime: pre-trained}
+        - {name: SCALES-S, dir: model_weights/dft_s_realistic, regime: pre-trained}
+        - {name: Local-FNO, dir: model_weights/local_fno_realistic, regime: pre-trained}
+        - {name: SSRolling, dir: model_weights/ssrolling_realistic, regime: pre-trained}
+    barcelona:
+      title: Barcelona
+      # The fine-tuned baselines were trained on pyudales_barcelona_finetune;
+      # these are its 5 held-out trajectories.
+      data_dir: training_data/pyudales_barcelona_finetune_test
+      solver_seconds_per_step: null
+      figure_samples: [0]
+      models:
+        - {name: SCALES (zero-shot), dir: model_weights/dft_b_realistic, regime: zero-shot}
+        - {name: SCALES-S (zero-shot), dir: model_weights/dft_s_realistic, regime: zero-shot}
+        - {name: SCALES (fine-tuned), dir: model_weights/dft_b_barcelona, regime: fine-tuned}
+        - {name: SCALES-S (fine-tuned), dir: model_weights/dft_s_barcelona, regime: fine-tuned}
+        - {name: Local-FNO (zero-shot), dir: model_weights/local_fno_realistic, regime: zero-shot}
+        - {name: Local-FNO (fine-tuned), dir: model_weights/local_fno_barcelona, regime: fine-tuned}
+        - {name: SSRolling (zero-shot), dir: model_weights/ssrolling_realistic, regime: zero-shot}
+        - {name: SSRolling (fine-tuned), dir: model_weights/ssrolling_barcelona, regime: fine-tuned}
+
+# 3D figures (compute_vis3d.py, plot_vis3d.py): full 3D velocity fields of a
+# few frames in {results_dir}/vis3d/, rendered with pyrender (venv of
+# requirements-vis3d.txt). Cases = the paper's main field figure: the unseen
+# UrbanTALES layout AU-Bri-V1 (realistic 3) and Barcelona 1 (barcelona 0).
+vis3d:
+  stages: [rollout, generator, autoencoder]
+  gpu_lock: .temp/scales_campaign/gpu.lock
+  # Rollouts read from compute_rollout.py's stored fields: (setup, trajectory),
+  # lead steps (5 s each after the start frame) and model labels per setup.
+  rollout:
+    cases: [[realistic, 3], [barcelona, 0]]
+    leads: [5, 10, 50]
+    models:
+      realistic: [dft_b_realistic, ssrolling_realistic]
+      barcelona: [dft_b_realistic, ssrolling_realistic, ssrolling_barcelona]
+  # Spin-up generator draws on one uDALES snapshot (= figures.time_index of
+  # the generator field figure); draw k has compute_fm.py's figure seed k.
+  generator:
+    setup: realistic
+    model_dir: model_weights/lg_b_realistic
+    data_dir: training_data/pyudales_realistic
+    trajectory: 3
+    time_index: 60
+    draws: 2
+  # Snapshot (autoencoder_fields.setups[setup].time_index) and its size-B
+  # reconstruction of the AE field figure's cases: (setup, trajectory).
+  autoencoder:
+    cases: [[realistic, 3], [barcelona, 0]]
+  plot:
+    # Rendering: effective panel dpi, supersampling, sun (azimuth, elevation
+    # in deg), vertical exaggeration (1: none), Gaussian smoothing (cells) of
+    # the velocity before the Q-criterion, isosurface regions below
+    # min_region_cells cells dropped, Q thresholds in units of (U_in / q_length_m)^2.
+    dpi: 700
+    supersample: 3
+    sun: [200.0, 55.0]
+    vertical_exaggeration: 1.0
+    smooth_sigma_cells: 0.75
+    min_region_cells: 30
+    q_length_m: 40.0
+    # Radius (m) of the domain-frame edges behind the scene.
+    frame_radius_m: 1.0
+    # Figures to draw (hero, ae_q).
+    figures: [hero]
+    # vis3d_hero: one uDALES frame of a rollout case (single column).
+    hero:
+      case: [barcelona, 0]
+      lead: 10
+      q_threshold: 0.6
+      speed_max_m_s: 10.0
+      width_fraction: 0.92
+      camera: {azim: 300.0, elev: 25.0}
+    # ae_qcriterion: uDALES vs its AE reconstruction (vis3d.autoencoder.cases;
+    # text width). Q threshold = q_percentile of the uDALES Q over the fluid.
+    ae_q:
+      q_percentile: 99.0
+      smooth_sigma_cells: 0.0
+      speed_max_m_s: 10.0
+      aspect: 0.72
+      row_names: [AU-Bri-V1, Barcelona]
+      cameras:
+        realistic: {azim: 300.0, elev: 25.0}
+        barcelona: {azim: 300.0, elev: 25.0}

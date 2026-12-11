@@ -1,0 +1,15 @@
+# Render venv of plot_vis3d.py (pyrender + NVIDIA EGL, headless). The pins are
+# joint: newer PyOpenGL fails in glGenTextures under EGL, numpy 2 breaks
+# pyrender 0.1.45 (np.infty), scipy >= 1.14 needs numpy 2.
+pyrender==0.1.45
+PyOpenGL==3.1.7
+numpy<2
+scipy==1.13.1
+trimesh
+matplotlib
+scikit-image<0.25
+xarray<2025
+netCDF4
+pillow
+omegaconf
+hydra-core
