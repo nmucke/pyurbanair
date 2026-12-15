@@ -372,6 +372,11 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
         the frozen Tadpole AE encodes exactly ``C`` state channels (+ geometry)
         per crop, so a history-flattened input would need a different (and
         re-pretrained) encoder. ``> 1`` raises :class:`NotImplementedError`.
+    freeze_backbone:
+        Freeze the encoder, decoder and (when enabled) geometry branch
+        (default ``True``, the pre-trained DFT behaviour). Set ``False`` to
+        train all parameters end-to-end from random weights (paired with
+        ``pretrained_ae_dir=None`` and ``skip_pretrained_load=True``).
 
     ``domain_flexible = True``: every spatial mode zero-pads the grid to its
     tile multiple (16 in global mode), runs the latent subnetwork on whatever
@@ -408,6 +413,7 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
         skip_mixing: dict | None = None,
         spatial_checkpoint: bool = False,
         spatial_batch_tiles: bool = False,
+        freeze_backbone: bool = True,
     ) -> None:
         super().__init__()
 
@@ -479,6 +485,7 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
         self.halo_size = halo_size
         self.spatial_checkpoint = bool(spatial_checkpoint)
         self.spatial_batch_tiles = bool(spatial_batch_tiles)
+        self.freeze_backbone = bool(freeze_backbone)
         self.max_internal_batchsize = max_internal_batchsize
         self.normalize = bool(normalize)
         self.predict_residual = bool(predict_residual)
@@ -561,14 +568,17 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
             weight_encoder = os.path.join(pretrained_ae_dir, "encoder.pt")
             weight_decoder = os.path.join(pretrained_ae_dir, "decoder.pt")
 
+        ft_state: Literal["frozen", "FPFT"] = (
+            "frozen" if self.freeze_backbone else "FPFT"
+        )
         self.dft = TadpoleDFT(
             size=cast(Literal["S", "B", "L"], size),  # validated against _SIZES above
             input_channels=input_channels,
             subnetwork=sub_module,
             weight_encoder=weight_encoder,
             weight_decoder=weight_decoder,
-            encoder_ft_state="frozen",
-            decoder_ft_state="frozen",
+            encoder_ft_state=ft_state,
+            decoder_ft_state=ft_state,
             latent_type=cast(Literal["sample", "mode"], latent_type),  # validated above
             encoder_crop_size=self.encoder_crop_size,
             max_internal_batchsize=max_internal_batchsize,
@@ -654,10 +664,12 @@ class TadpoleTimeStepper(_TadpoleFieldIO, nn.Module):
             branch.load_state_dict(
                 torch.load(path, map_location="cpu", weights_only=True)
             )
-        # Frozen like the rest of the AE (the fine-tune script's
+        # Frozen like the rest of the AE by default (the fine-tune script's
         # `trainable_modules` never lists it, so it stays frozen end to end).
-        for p in branch.parameters():
-            p.requires_grad = False
+        # Left trainable when ``freeze_backbone=False`` for end-to-end training.
+        if self.freeze_backbone:
+            for p in branch.parameters():
+                p.requires_grad = False
         return branch
 
     def _geom_branch_kwargs(

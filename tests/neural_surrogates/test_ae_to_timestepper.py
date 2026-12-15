@@ -14,12 +14,15 @@ Gated with ``importorskip`` on the vendored Tadpole runtime deps
 from __future__ import annotations
 
 import copy
+import pathlib
 from typing import Any
 
 import numpy as np
 import pytest
 import xarray as xr
 from omegaconf import OmegaConf
+
+from tests.conftest import compose
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("diffusers")
@@ -209,6 +212,136 @@ def test_encode_geometry_on_off_shapes() -> None:
             out = m(state, params, geom)
         assert out.shape == state.shape
         assert torch.isfinite(out).all()
+
+
+def test_freeze_backbone_default_keeps_backbone_frozen() -> None:
+    """Default ``freeze_backbone=True`` keeps encoder, decoder base weights,
+    and ``geometry_branch`` frozen (strict no-op contract), while DFT-added
+    modules (subnetwork, skip scales, skip_mixing, latent_residual_scale) stay
+    trainable."""
+    m = _stepper(
+        spatial_mode="global",
+        encode_geometry=False,
+        geometry_branch={"width": 4},
+        skip_mixing={"width": 4, "levels": [4, 8]},
+        subnetwork_cfg={"n_layers": 1, "hidden_size": 16, "num_heads": 2},
+    )
+    assert m.freeze_backbone is True
+    assert m.geometry_branch is not None
+    assert m.skip_mixing is not None
+    assert not any(p.requires_grad for p in m.dft.encoder.parameters())
+    assert not any(p.requires_grad for p in m.geometry_branch.parameters())
+    dec_base = [
+        p for n, p in m.dft.decoder.named_parameters() if not n.endswith(".scales")
+    ]
+    dec_scales = [
+        p for n, p in m.dft.decoder.named_parameters() if n.endswith(".scales")
+    ]
+    assert dec_base and not any(p.requires_grad for p in dec_base)
+    assert dec_scales and all(p.requires_grad for p in dec_scales)
+    assert all(p.requires_grad for p in m.dft.subnetwork.parameters())
+    assert all(p.requires_grad for p in m.skip_mixing.parameters())
+    assert m.dft.latent_residual_scale.requires_grad is True
+
+
+def test_freeze_backbone_false_trains_all_components_from_scratch() -> None:
+    """``freeze_backbone=False`` with ``pretrained_ae_dir=None`` and
+    ``skip_pretrained_load=True`` leaves every module trainable, and 4 tiny CPU
+    optimizer steps wake up all chained zero-inits so non-zero finite gradients
+    reach encoder, decoder, geometry_branch, subnetwork, skip_mixing, and skip
+    scales."""
+    torch.manual_seed(0)
+    m = _stepper(
+        spatial_mode="global",
+        encode_geometry=False,
+        sdf_features="both",
+        geometry_branch={"width": 4},
+        skip_mixing={"width": 4, "levels": [4, 8]},
+        subnetwork="default",
+        subnetwork_cfg={"n_layers": 1, "hidden_size": 16, "num_heads": 2},
+        freeze_backbone=False,
+    )
+    m.set_normalization([0, 0, 0], [1, 1, 1], [0, 0], [1, 1])
+
+    assert m.freeze_backbone is False
+    assert m.geometry_branch is not None
+    assert m.skip_mixing is not None
+    assert all(p.requires_grad for p in m.parameters())
+
+    components = {
+        "encoder": list(m.dft.encoder.parameters()),
+        "decoder": list(m.dft.decoder.parameters()),
+        "geometry_branch": list(m.geometry_branch.parameters()),
+        "subnetwork": list(m.dft.subnetwork.parameters()),
+        "skip_mixing": list(m.skip_mixing.parameters()),
+        "scales": [
+            p for n, p in m.dft.decoder.named_parameters() if n.endswith(".scales")
+        ],
+    }
+    for name, params in components.items():
+        assert params and all(p.requires_grad for p in params), name
+
+    state, params, geom = _inputs(b=1, grid=(16, 16, 16))
+    target = torch.randn_like(state) * geom.unsqueeze(1)
+    opt = torch.optim.AdamW(m.parameters(), lr=1e-2)
+
+    for _ in range(4):
+        opt.zero_grad()
+        pred = m(state, params, geom)
+        loss = (pred - target).square().mean()
+        assert torch.isfinite(loss)
+        loss.backward()
+        opt.step()
+
+    # After 4 steps, chained zero-inits have woken up and every component
+    # receives finite non-zero gradients.
+    for name, comp_params in components.items():
+        grads = [p.grad for p in comp_params if p.grad is not None]
+        assert grads, f"{name}: no gradients populated"
+        assert all(torch.isfinite(g).all() for g in grads), f"{name}: non-finite grad"
+        assert any(
+            torch.count_nonzero(g) > 0 for g in grads
+        ), f"{name}: all-zero gradients"
+
+
+@pytest.mark.parametrize(  # type: ignore[misc]
+    "preset, expected_size",
+    [("tadpole_s_scratch", "S"), ("tadpole_b_scratch", "B")],
+)
+def test_tadpole_scratch_presets_compose_with_train_stepper(
+    preset: str, expected_size: str, tmp_path: pathlib.Path
+) -> None:
+    """``train_stepper`` with ``architecture=${architectures.tadpole_*_scratch}``
+    resolves cleanly with zero circular interpolation (including after the
+    ``_stepper`` task copies ``sdf_features``/``sdf_clamp_cells`` onto
+    ``cfg.dataset``)."""
+    cfg = compose(
+        "surrogate/train_stepper",
+        f"architecture=${{architectures.{preset}}}",
+        root=tmp_path,
+    )
+    resolved = OmegaConf.to_container(cfg, resolve=True)
+    assert isinstance(resolved, dict)
+    assert cfg.task == "stepper"
+    assert cfg.architecture._target_ == "neural_surrogates.TadpoleTimeStepper"
+    assert cfg.architecture.size == expected_size
+    assert cfg.architecture.pretrained_ae_dir is None
+    assert cfg.architecture.skip_pretrained_load is True
+    assert cfg.architecture.freeze_backbone is False
+    assert cfg.architecture.spatial_mode == "global"
+    assert cfg.architecture.sdf_features == "both"
+    assert cfg.architecture.sdf_clamp_cells == 32
+
+    # Mirror _stepper() in scripts/utils/tasks.py to verify no circularity.
+    OmegaConf.set_struct(cfg, False)
+    cfg.dataset.sdf_features = cfg.architecture.get("sdf_features", "none")
+    cfg.dataset.sdf_clamp_cells = cfg.architecture.get(
+        "sdf_clamp_cells", cfg.dataset.sdf_clamp_cells
+    )
+    resolved_after = OmegaConf.to_container(cfg, resolve=True)
+    assert isinstance(resolved_after, dict)
+    assert cfg.dataset.sdf_features == "both"
+    assert cfg.dataset.sdf_clamp_cells == 32
 
 
 def test_padding_round_trip_non_divisible_grid() -> None:
