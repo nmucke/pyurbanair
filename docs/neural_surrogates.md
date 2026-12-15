@@ -558,7 +558,9 @@ delta-state structure.
 | xlarge | 48 | [1, 2, 4, 8] | [3, 3, 3, 3] | 7 | 4 |
 
 The same file holds `p3d_{tiny,small,medium,large,xlarge}` (`P3D` sizes S/B/L;
-`p3d_medium`, the `train_stepper` default, adds `sdf_features: both`).
+`p3d_medium`, the `train_stepper` default, adds `sdf_features: both`) and
+`tadpole_{s,b}_scratch` (`TadpoleTimeStepper` trained end-to-end from random
+weights, §31).
 
 ### 9a. `UPT` — Universal Physics Transformer
 
@@ -2036,7 +2038,7 @@ What the wrapper adds around `TadpoleDFT`:
 
 | Concern | Behaviour |
 |---|---|
-| **Frozen enc/dec + LoRA** | Built with `encoder_ft_state="frozen"` / `decoder_ft_state="frozen"`; the pre-trained `encoder.pt`/`decoder.pt` are loaded via the DFT's own `weight_encoder`/`weight_decoder` **load-before-skip-wrap** path (so keys line up with the raw `_KLP3DEncoder`/`_P3DDecoder`). LoRA is injected **externally** through plan 01's PEFT stack (not Tadpole's bundled GIFt path), so `lora.variant` and the merged-`weights.pt` export work here too. |
+| **Frozen enc/dec + LoRA** | Built with `encoder_ft_state="frozen"` / `decoder_ft_state="frozen"` by default (`freeze_backbone=True`); the pre-trained `encoder.pt`/`decoder.pt` are loaded via the DFT's own `weight_encoder`/`weight_decoder` **load-before-skip-wrap** path (so keys line up with the raw `_KLP3DEncoder`/`_P3DDecoder`). LoRA is injected **externally** through plan 01's PEFT stack (not Tadpole's bundled GIFt path), so `lora.variant` and the merged-`weights.pt` export work here too. Setting `freeze_backbone=False` passes `"FPFT"` to `TadpoleDFT` and leaves `geometry_branch` trainable for 1-stage end-to-end training from scratch (see below). |
 | **Latent sub-network** | `subnetwork="default"` builds a `ParamConditionedSubnetwork` wrapping a vendored `SequentialModel` (`attention_method="naive"` — the dev box has **no** triton, so the upstream `"hyper"` attention is unavailable) over the folded latent tokens, with `init_zero_proj=True` so its output is exactly `0` at init. `None` builds no sub-network (pure frozen AE). |
 | **Param conditioning** (our addition; Tadpole has none) | `param_conditioning="film"` (default): the (z-scored) params `(B, P)` drive a small MLP with a **zero-initialised** output layer producing per-channel `(scale, shift)` applied to the latent tokens as `x*(1+scale)+shift`. `"token"`: an additive (adaLN-style) zero-init param embedding. `"none"` or `n_params==0`: **no** conditioning module at all (repo no-op rule) — the module tree is byte-identical to a param-free build. |
 | **Normalization** | State stats are **inherited** from the AE (read from `<ae_dir>/weights.pt`) so the frozen encoder sees its pre-training distribution; `set_normalization` installs the fine-tune split's **param** stats (used to z-score params before conditioning). Buffers travel with the checkpoint. **Fail-loud:** if the AE dir's `weights.pt` is missing or lacks `state_mean`/`state_std`, loading the stats now **raises** (repo convention) rather than silently continuing with identity zeros/ones — the only exception is an explicit `recompute_normalization` opt-out, which will overwrite the stats anyway. |
@@ -2123,6 +2125,21 @@ skip gating are correct). This holds in branch mode too: the enc/dec projections
 belong to the frozen AE, so `_ae_reference_recon` applies the *same* branch
 features, and the only new DFT-side addition — the spatial FiLM — is zero-init. This is *not* `state_next == state`: that holds only for
 a perfectly-reconstructing AE, a **training** outcome, not a wiring invariant.
+
+**Training from scratch (`freeze_backbone: false`).** To train the full
+`TadpoleTimeStepper` end-to-end from random weights in one stage (no pre-trained
+AE, no LoRA), set `pretrained_ae_dir: null`, `skip_pretrained_load: true`, and
+`freeze_backbone: false` — encoder, decoder, `geometry_branch`, `subnetwork`,
+`skip_mixing`, and skip `scales` all stay trainable, and `task: stepper`
+installs both state and parameter normalisation stats on the training split.
+[architectures.yaml](../configs/surrogate/architectures.yaml) provides the
+`tadpole_s_scratch` and `tadpole_b_scratch` presets (matching the SCALES S/B
+DFT architecture) for use with `train_stepper.yaml`:
+
+```bash
+pixi run -e dev python scripts/surrogate/train.py --config-name surrogate/train_stepper \
+    'architecture=${architectures.tadpole_b_scratch}' name=tadpole_b_scratch
+```
 
 ### 32. Training path — `task: dft`
 
