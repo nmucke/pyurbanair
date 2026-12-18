@@ -58,7 +58,8 @@ available — `&NAMSUBGRID cs` under `lsmagorinsky=.true.`, `c_vreman` under
 ### `ForwardModel`
 
 [`forward_model.py`](../libs/pyudales/src/pyudales/forward_model.py) —
-`ForwardModel(BaseForwardModel)`
+`ForwardModel(BaseForwardModel)` (also exported as `UdalesForwardModel`;
+`EnsembleForwardModel` is also exported as `UdalesEnsembleForwardModel`).
 
 Key constructor arguments (all wired from
 [`configs/model/pyudales.yaml`](../configs/model/pyudales.yaml)):

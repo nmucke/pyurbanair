@@ -74,6 +74,10 @@ forward_model:
   #                     state after each parameter update. Needs the
   #                     `generative_spinup` block below; the CFD backend is
   #                     neither built nor run.
+  #   cold_start     -> build a zero-velocity grid + obstacle mask from
+  #                     `stl_path` and spin up by rolling the surrogate itself
+  #                     for `spinup_time` seconds under constant t=0 inflow; no
+  #                     CFD backend is built or run.
   spinup_source: training_data
 
   # --- generative spin-up (spinup_source: generative) ------------------------

@@ -18,7 +18,10 @@ ensemble splits the two:
 With ``spinup_source: generative`` there is no CFD spin-up at all: every
 member's cold-start field is sampled from the shared latent generator
 (:mod:`neural_surrogates.generative_spinup`) in bounded batches, in the parent
-process, from that member's *current* parameters.
+process, from that member's *current* parameters. With
+``spinup_source: cold_start`` every member starts from zero velocity (grid and
+obstacle mask built from ``stl_path``) and is spun up in batches through the
+surrogate itself for ``spinup_time`` seconds.
 """
 
 from __future__ import annotations
@@ -209,6 +212,12 @@ class NeuralSurrogateEnsembleForwardModel(BaseEnsembleForwardModel):
                     member_index=i,
                 )
             )
+        if forward_model._generative_spinup_time > 0:
+            templates = forward_model._rollout_spinup_batched(
+                templates,
+                member_params,
+                spinup_time=forward_model._generative_spinup_time,
+            )
         return templates
 
     def _warm_start_templates(
@@ -256,14 +265,23 @@ class NeuralSurrogateEnsembleForwardModel(BaseEnsembleForwardModel):
         them in as the warm-start ``state`` — so ``state is None`` is an error
         there. The ``generative`` source samples every member's cold-start
         field from the latent generator instead (see
-        :meth:`_generative_templates`); the CFD spin-up ensemble is never built.
+        :meth:`_generative_templates`), and ``cold_start`` rolls the surrogate
+        itself from zero velocity for ``spinup_time`` seconds; in neither mode
+        is a CFD spin-up ensemble built.
         """
+        forward_model = cast(NeuralSurrogateForwardModel, self.forward_model)
         cold_start = state is None
+        member_params = [
+            self.get_member_params(params, i) for i in range(self.ensemble_size)
+        ]
         if not cold_start:
             templates = self._warm_start_templates(state, params, sim_name)
-        elif self.forward_model.spinup_source == "generative":
+        elif forward_model.spinup_source == "generative":
             templates = self._generative_templates(params, sim_name)
-        elif self.forward_model.spinup_source == "training_data":
+        elif forward_model.spinup_source == "cold_start":
+            self._last_failure_substitutions = {}
+            templates = forward_model._cold_start_templates_batched(member_params)
+        elif forward_model.spinup_source == "training_data":
             raise RuntimeError(
                 "spinup_source='training_data' has no cold start: the training "
                 "snapshots must be loaded and passed in as the initial state "
@@ -273,10 +291,7 @@ class NeuralSurrogateEnsembleForwardModel(BaseEnsembleForwardModel):
         else:
             templates = self._spinup_templates(params, sim_name)
 
-        member_params = [
-            self.get_member_params(params, i) for i in range(self.ensemble_size)
-        ]
-        outputs = self.forward_model.rollout_batched(templates, member_params)
+        outputs = forward_model.rollout_batched(templates, member_params)
 
         if self.save_on_disk:
             self.forward_model.set_results_dir(self.results_dir)

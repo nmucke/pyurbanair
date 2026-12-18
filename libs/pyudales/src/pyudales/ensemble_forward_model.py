@@ -378,3 +378,6 @@ class EnsembleForwardModel(BaseEnsembleForwardModel):
         )
         _attach_member_discrepancy(result, metadata)
         return result
+
+
+UdalesEnsembleForwardModel = EnsembleForwardModel

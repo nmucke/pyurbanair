@@ -930,3 +930,278 @@ def test_periodic_y_patches_the_network() -> None:
     np.testing.assert_allclose(
         out_rolled["u"].values, np.roll(out["u"].values, 4, axis=2), atol=1e-5
     )
+
+
+class _IncrementNet(torch.nn.Module):
+    """Adds +speed * geom to channel 0 of the newest frame on every step."""
+
+    def __init__(self, num_history_steps: int = 1) -> None:
+        super().__init__()
+        self.num_history_steps = num_history_steps
+
+    def forward(
+        self, x: torch.Tensor, p: torch.Tensor, geom: torch.Tensor
+    ) -> torch.Tensor:
+        c = x.shape[1] // self.num_history_steps
+        newest = x[:, -c:].clone()
+        newest[:, 0] = newest[:, 0] + p[:, 1].view(-1, 1, 1, 1) * geom
+        return newest
+
+
+def _export_box_stl(tmp_path) -> pathlib.Path:
+    stl = tmp_path / "box.stl"
+    trimesh.creation.box(extents=(2.0, 2.0, 2.0)).export(stl)
+    return stl
+
+
+def test_cold_start_spinup_validation(tmp_path) -> None:
+    """spinup_source='cold_start' requires stl_path and finite non-negative spinup_time."""
+    with pytest.raises(ValueError, match="stl_path"):
+        _make_model(spinup_forward_model=None, spinup_source="cold_start")
+
+    stl = _export_box_stl(tmp_path)
+    for bad in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="spinup_time"):
+            _make_model(
+                spinup_forward_model=None,
+                spinup_source="cold_start",
+                stl_path=stl,
+                spinup_time=bad,
+            )
+
+
+def test_cold_start_spinup_advances_from_zero_and_trims(tmp_path) -> None:
+    """Cold start rolls the surrogate from rest for spinup_time before emitting."""
+    stl = _export_box_stl(tmp_path)
+    model = _make_model(
+        spinup_forward_model=None,
+        spinup_source="cold_start",
+        stl_path=stl,
+        architecture=_IncrementNet(),
+        spinup_time=4.0,  # 2 internal steps at dt=2.0
+        simulation_time=6.0,  # 3 emitted frames at t=2, 4, 6
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+    )
+    assert model.spinup_forward_model is None
+    fluid = model._grid_template()["blanking"].values < 0.5
+    assert fluid.any() and not fluid.all()
+
+    params = xr.Dataset({"inflow_angle": 0.0, "velocity_magnitude": 1.0})
+    out = model(params=params)
+    assert out is not None
+    np.testing.assert_allclose(out.time.values, [2.0, 4.0, 6.0])
+    # After 2 spin-up steps from 0, fluid cells reach 3.0 at frame 0 and 5.0 at frame 2;
+    # solid cells (geom=0) remain 0.0.
+    np.testing.assert_allclose(out["u"].values[0][fluid], 3.0)
+    np.testing.assert_allclose(out["u"].values[-1][fluid], 5.0)
+    np.testing.assert_allclose(out["u"].values[0][~fluid], 0.0)
+
+    # Warm start skips spin-up: starts directly from the supplied final frame (5.0).
+    warm = model(state=out.isel(time=-1), params=params)
+    assert warm is not None
+    np.testing.assert_allclose(warm["u"].values[0][fluid], 6.0)
+
+    # disable_spinup() zeroes spinup_time so the next cold start takes 0 spin-up steps.
+    model.disable_spinup()
+    no_spin = model(params=params)
+    assert no_spin is not None
+    np.testing.assert_allclose(no_spin["u"].values[0][fluid], 1.0)
+
+
+def test_cold_start_small_positive_spinup_time_takes_one_step(tmp_path) -> None:
+    """A positive spinup_time < 0.5*dt never silently rounds down to 0 spin-up steps."""
+    stl = _export_box_stl(tmp_path)
+    model = _make_model(
+        spinup_forward_model=None,
+        spinup_source="cold_start",
+        stl_path=stl,
+        architecture=_IncrementNet(),
+        spinup_time=0.5,  # < 0.5 * 2.0 -> clamps to 1 step
+        simulation_time=2.0,
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+    )
+    fluid = model._grid_template()["blanking"].values < 0.5
+    out = model(params=xr.Dataset({"inflow_angle": 0.0, "velocity_magnitude": 1.0}))
+    assert out is not None
+    # 1 spin-up step (=1.0) + 1 forecast step (=2.0).
+    np.testing.assert_allclose(out["u"].values[0][fluid], 2.0)
+
+
+def test_cold_start_time_varying_params_and_batched_ensemble(tmp_path) -> None:
+    """Spin-up holds t=0 params constant while forecast follows the schedule; chunking matches."""
+    stl = _export_box_stl(tmp_path)
+    model = _make_model(
+        spinup_forward_model=None,
+        spinup_source="cold_start",
+        stl_path=stl,
+        architecture=_IncrementNet(),
+        spinup_time=4.0,  # 2 spin-up steps at t=0 speed
+        simulation_time=4.0,  # 2 forecast steps at t=0 and t=2
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+        rollout_batch_size=2,  # exercises ragged chunking with ensemble_size=3
+    )
+    fluid = model._grid_template()["blanking"].values < 0.5
+    tv_params = xr.Dataset(
+        {
+            "inflow_angle": ("time", [0.0, 0.0]),
+            "velocity_magnitude": ("time", [1.0, 5.0]),
+        },
+        coords={"time": [0.0, 4.0]},
+    )
+    out = model(params=tv_params)
+    assert out is not None
+    # Spin-up: 2 steps * 1.0 = 2.0; forecast step 0 (t=0): +1.0 = 3.0; step 1 (t=2): +3.0 = 6.0.
+    np.testing.assert_allclose(out["u"].values[0][fluid], 3.0)
+    np.testing.assert_allclose(out["u"].values[1][fluid], 6.0)
+
+    ens = NeuralSurrogateEnsembleForwardModel(model, ensemble_size=3)
+    ens_params = xr.Dataset(
+        {
+            "inflow_angle": ("ensemble", [0.0, 0.0, 0.0]),
+            "velocity_magnitude": ("ensemble", [1.0, 2.0, 3.0]),
+        }
+    )
+    ens_out = ens.run_ensemble(params=ens_params)
+    assert ens_out is not None
+    for idx, speed in enumerate((1.0, 2.0, 3.0)):
+        np.testing.assert_allclose(
+            ens_out["u"].isel(ensemble=idx, time=0).values[fluid], 3.0 * speed
+        )
+
+
+def test_cold_start_history_buffer_preserved_when_n_spinup_lt_H(tmp_path) -> None:
+    """When H > 1 and 0 < n_spinup < H, the pre-spin-up slots in current stay intact."""
+    stl = _export_box_stl(tmp_path)
+    seen_histories: list[np.ndarray] = []
+
+    class _HistoryProbeNet(torch.nn.Module):
+        num_history_steps = 3
+
+        def forward(
+            self, x: torch.Tensor, p: torch.Tensor, geom: torch.Tensor
+        ) -> torch.Tensor:
+            # Record channel 0 of each of the H=3 history slots at fluid cell (0,0,0) -> last fluid cell.
+            seen_histories.append(x[0, ::3, -1, -1, -1].detach().cpu().numpy().copy())
+            newest = x[:, -3:].clone()
+            newest[:, 0] = newest[:, 0] + p[:, 1].view(-1, 1, 1, 1) * geom
+            return newest
+
+    model = _make_model(
+        spinup_forward_model=None,
+        spinup_source="cold_start",
+        stl_path=stl,
+        architecture=_HistoryProbeNet(),
+        spinup_time=2.0,  # n_spinup = 1 < H = 3
+        simulation_time=2.0,  # 1 forecast step
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+    )
+    out = model(params=xr.Dataset({"inflow_angle": 0.0, "velocity_magnitude": 1.0}))
+    assert out is not None
+    # Step 0 (spin-up): [0, 0, 0] -> pred=1.0
+    # Step 1 (first forecast step): history buffer must be [0, 0, 1], NOT [1, 1, 1].
+    assert len(seen_histories) == 2
+    np.testing.assert_allclose(seen_histories[0], [0.0, 0.0, 0.0])
+    np.testing.assert_allclose(seen_histories[1], [0.0, 0.0, 1.0])
+
+
+def test_generative_ignores_cfd_spinup_time_unless_explicitly_configured(
+    tmp_path, monkeypatch
+) -> None:
+    """Existing generative configs with model.spinup_time > 0 remain byte-identical;
+    optional generative_spinup.spinup_time > 0 rolls forward after sampling."""
+    stl = _export_box_stl(tmp_path)
+
+    class _StubGenerator:
+        def __init__(self, *, template: xr.Dataset, **kwargs) -> None:
+            assert "spinup_time" not in kwargs
+            self.template = template
+
+        def generate(self, params_list, member_indices):
+            base = self.template.copy(deep=True)
+            base["u"] = base["u"] + 10.0
+            return [base.copy(deep=True) for _ in params_list]
+
+    monkeypatch.setattr(
+        "neural_surrogates.forward_model.GenerativeSpinup",
+        _StubGenerator,
+    )
+
+    # Default (no generative_spinup.spinup_time): model.spinup_time=10.0 does NOT add steps.
+    model_default = _make_model(
+        spinup_forward_model=None,
+        spinup_source="generative",
+        generative_spinup={"model_dir": str(tmp_path)},
+        stl_path=stl,
+        architecture=_IncrementNet(),
+        spinup_time=10.0,
+        simulation_time=4.0,
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+    )
+    fluid = model_default._grid_template()["blanking"].values < 0.5
+    out_default = model_default(
+        params=xr.Dataset({"inflow_angle": 0.0, "velocity_magnitude": 1.0})
+    )
+    assert out_default is not None
+    # Generated 10.0 + 0 spin-up steps -> frame 0 is 11.0, frame 1 is 12.0.
+    np.testing.assert_allclose(out_default["u"].values[0][fluid], 11.0)
+    np.testing.assert_allclose(out_default["u"].values[1][fluid], 12.0)
+
+    # Explicit generative_spinup.spinup_time=4.0 adds 2 spin-up steps after sampling.
+    model_relax = _make_model(
+        spinup_forward_model=None,
+        spinup_source="generative",
+        generative_spinup={"model_dir": str(tmp_path), "spinup_time": 4.0},
+        stl_path=stl,
+        architecture=_IncrementNet(),
+        spinup_time=10.0,
+        simulation_time=4.0,
+        output_frequency=2.0,
+        trained_output_frequency=2.0,
+    )
+    out_relax = model_relax(
+        params=xr.Dataset({"inflow_angle": 0.0, "velocity_magnitude": 1.0})
+    )
+    assert out_relax is not None
+    np.testing.assert_allclose(out_relax["u"].values[0][fluid], 13.0)
+    np.testing.assert_allclose(out_relax["u"].values[1][fluid], 14.0)
+
+
+def test_prepare_neural_surrogate_skips_cold_start(tmp_path) -> None:
+    """prepare_neural_surrogate is a no-op for spinup_source='cold_start'."""
+    from pyurbanair.config.hydra_helpers import prepare_neural_surrogate
+
+    stl = _export_box_stl(tmp_path)
+    model = _make_model(
+        spinup_forward_model=None,
+        spinup_source="cold_start",
+        stl_path=stl,
+    )
+    prepare_neural_surrogate(model, spinup_backend="pyudales")
+
+
+def test_backend_prefixed_forward_model_aliases() -> None:
+    """Each CFD backend exposes its prefixed ForwardModel and EnsembleForwardModel alias."""
+    from pylbm.ensemble_forward_model import EnsembleForwardModel as LbmEnsBase
+    from pylbm.ensemble_forward_model import LbmEnsembleForwardModel
+    from pylbm.forward_model import ForwardModel as LbmBase
+    from pylbm.forward_model import LbmForwardModel
+    from pypalm.ensemble_forward_model import EnsembleForwardModel as PalmEnsBase
+    from pypalm.ensemble_forward_model import PalmEnsembleForwardModel
+    from pypalm.forward_model import ForwardModel as PalmBase
+    from pypalm.forward_model import PalmForwardModel
+    from pyudales.ensemble_forward_model import EnsembleForwardModel as UdalesEnsBase
+    from pyudales.ensemble_forward_model import UdalesEnsembleForwardModel
+    from pyudales.forward_model import ForwardModel as UdalesBase
+    from pyudales.forward_model import UdalesForwardModel
+
+    assert UdalesForwardModel is UdalesBase
+    assert UdalesEnsembleForwardModel is UdalesEnsBase
+    assert LbmForwardModel is LbmBase
+    assert LbmEnsembleForwardModel is LbmEnsBase
+    assert PalmForwardModel is PalmBase
+    assert PalmEnsembleForwardModel is PalmEnsBase

@@ -62,7 +62,9 @@ Composing a config with `model=pylbm` or `model=pyudales` never imports
 [libs/pypalm/src/pypalm/forward_model.py](../libs/pypalm/src/pypalm/forward_model.py)
 
 Subclasses `BaseForwardModel` from
-[src/pyurbanair/base_forward_model.py](../src/pyurbanair/base_forward_model.py).
+[src/pyurbanair/base_forward_model.py](../src/pyurbanair/base_forward_model.py)
+(also exported as `PalmForwardModel`; `EnsembleForwardModel` is also exported as
+`PalmEnsembleForwardModel`).
 Key constructor args (all wired from Hydra via `configs/model/pypalm.yaml`):
 
 | Arg | Purpose |
