@@ -112,7 +112,7 @@ genuine model error.
 | `pylbm.yaml` | Lattice Boltzmann | `cuda`, `ncpu` (OpenMP threads; CPU build only), `verbose`, `profile_config`, `boundary_condition`, `inlet_turbulence` |
 | `pyudales.yaml` | uDALES (staggered grid) | `ncpu` (must divide `domain.nx` plus the outflow buffer), `nudging_config`, `instability_check` (dt watchdog), `precomputed_geom_dir`, `closure`, `model_discrepancy` (§1.7); boundary condition, buffer, profile, nudging, inlet turbulence and `roughness_length` from `flow` |
 | `pypalm.yaml` | PALM | `ncpu` (must divide `domain.nx` plus the outflow buffer), `outflow_damping`, `random_seed`; boundary condition, buffer, profile, nudging, inlet turbulence and `roughness_length` from `flow` |
-| `neural_surrogate.yaml` | learned stepper | `model_dir` (a `scripts/surrogate/train.py` output), `spinup_source` (`forward_model \| training_data \| generative`), `spinup_forward_model`, `generative_spinup`, `default_params`; `solver_name: pylbm` |
+| `neural_surrogate.yaml` | learned stepper | `model_dir` (a `scripts/surrogate/train.py` output), `spinup_source` (`forward_model \| training_data \| generative \| cold_start`), `spinup_forward_model`, `generative_spinup`, `default_params`; `solver_name: pylbm` |
 | `neural_surrogate_generative.yaml` | learned stepper on any geometry | `neural_surrogate` plus `stepper_dir` and `generator_dir` (the two model dirs), `spinup_source: generative` with `decode_spatial_mode: local_blend` and no template (`allow_unseen_geometry`; the mask comes from `geometry.stl_path`), and the stepper's trained 4 m / 5 s grid; run by `surrogate_forward_workflow.sh` |
 
 ### 1.4 `params/`

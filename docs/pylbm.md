@@ -76,7 +76,8 @@ also raises when the build's OpenMP mode does not match `ncpu` (serial for
 ### `ForwardModel`
 
 [`libs/pylbm/src/pylbm/forward_model.py`](../libs/pylbm/src/pylbm/forward_model.py)
-— subclasses `BaseForwardModel`.
+— subclasses `BaseForwardModel` (also exported as `LbmForwardModel`;
+`EnsembleForwardModel` is also exported as `LbmEnsembleForwardModel`).
 
 **Constructor** (`__init__`) does the following immediately, not deferred to
 `compile()`:

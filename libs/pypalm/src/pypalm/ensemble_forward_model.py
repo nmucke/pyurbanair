@@ -52,3 +52,6 @@ class EnsembleForwardModel(BaseEnsembleForwardModel):
             experiment_base_dir,
             experiment_name,
         )
+
+
+PalmEnsembleForwardModel = EnsembleForwardModel

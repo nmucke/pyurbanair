@@ -1526,3 +1526,6 @@ class ForwardModel(BaseForwardModel):
             self._p3d_set_value(
                 "runtime_parameters", "end_time", float(self.simulation_time)
             )
+
+
+PalmForwardModel = ForwardModel
