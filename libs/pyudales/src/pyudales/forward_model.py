@@ -197,6 +197,7 @@ def validate_closure(closure: Optional[str]) -> None:
 __all__ = [
     "ForwardModel",
     "INLET_TURBULENCE_KEYS",
+    "UdalesForwardModel",
     "save_precomputed_geometry",
     "validate_closure",
     "validate_inlet_turbulence",
@@ -1768,3 +1769,6 @@ class ForwardModel(BaseForwardModel):
             namoptions = NamoptionsFile(namoptions_path)
             namoptions.set_value("RUN", "runtime", self._simulation_time)
             namoptions.write()
+
+
+UdalesForwardModel = ForwardModel

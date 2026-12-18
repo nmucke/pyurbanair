@@ -1026,3 +1026,6 @@ class ForwardModel(BaseForwardModel):
     def disable_spinup(self) -> None:
         """Disable spinup so subsequent runs use only simulation_time."""
         self.spinup_time = 0.0
+
+
+LbmForwardModel = ForwardModel

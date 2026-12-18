@@ -30,6 +30,10 @@ Design notes / requirements honoured here:
   is *sampled* from a trained latent generator conditioned on the member's
   current parameters (:mod:`neural_surrogates.generative_spinup`), so no CFD
   backend is needed at all; the sample is regenerated on every cold call.
+* **Cold-start self-spin-up.** With ``spinup_source="cold_start"`` a cold
+  start builds a zero-velocity grid from ``stl_path`` and rolls the surrogate
+  itself for ``spinup_time`` seconds under the constant ``t=0`` inflow before
+  emitting the window; no CFD backend is needed.
 """
 
 from __future__ import annotations
@@ -222,7 +226,13 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
                 a trained latent generator (:class:`GenerativeSpinup`)
                 conditioned on the member's current parameters; the CFD
                 backend is neither built nor run, and every cold call
-                regenerates the field from the parameters it is given.
+                regenerates the field from the parameters it is given (an
+                optional ``generative_spinup.spinup_time`` > 0 rolls the
+                sampled field forward through the surrogate before emitting).
+                ``"cold_start"`` builds a zero-velocity grid and obstacle mask
+                from ``stl_path`` and rolls the surrogate itself for
+                ``spinup_time`` seconds under the constant ``t=0`` inflow; no
+                CFD backend is built or run.
             geometry_var: State variable holding the per-cell obstacle
                 indicator (``"blanking"``). When present on the initial-field
                 template the geometry channel is built from it directly,
@@ -323,10 +333,24 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         self.amp_dtype = getattr(torch, amp_dtype) if amp_dtype is not None else None
 
         self.spinup_source = spinup_source
-        if spinup_source not in ("forward_model", "training_data", "generative"):
+        if spinup_source not in (
+            "forward_model",
+            "training_data",
+            "generative",
+            "cold_start",
+        ):
             raise ValueError(
-                f"spinup_source must be 'forward_model', 'training_data' or "
-                f"'generative', got {spinup_source!r}."
+                "spinup_source must be 'forward_model', 'training_data', "
+                f"'generative' or 'cold_start', got {spinup_source!r}."
+            )
+        if not np.isfinite(self.spinup_time) or self.spinup_time < 0:
+            raise ValueError(
+                f"spinup_time must be finite and non-negative, got {self.spinup_time}."
+            )
+        if spinup_source == "cold_start" and self.stl_path is None:
+            raise ValueError(
+                "spinup_source='cold_start' requires stl_path to build the "
+                "initial zero-velocity grid and obstacle mask."
             )
         self.geometry_var = geometry_var
         if rollout_batch_size is not None and rollout_batch_size < 1:
@@ -349,7 +373,7 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         self.spinup_forward_model: Any
         if isinstance(spinup_forward_model, BaseForwardModel):
             self.spinup_forward_model = spinup_forward_model
-        elif spinup_source == "generative":
+        elif spinup_source in ("generative", "cold_start"):
             self.spinup_forward_model = None
         else:
             from hydra.utils import instantiate
@@ -360,6 +384,8 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         # and template on the first cold start. Members of an ensemble share
         # it read-only (see clone_for_member).
         self._generative_spinup: Optional[GenerativeSpinup] = None
+        self._generative_spinup_time: float = 0.0
+        self._cached_grid_template: Optional[xr.Dataset] = None
         if spinup_source == "generative":
             self._generative_spinup = self._build_generative_spinup(
                 generative_spinup, device=device, dtype=dtype
@@ -523,6 +549,13 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
             block = cast(dict[str, Any], OmegaConf.to_container(block, resolve=True))
         settings: dict[str, Any] = dict(block)
         settings.pop("save_diagnostics", None)
+        gen_spinup_time = float(settings.pop("spinup_time", 0.0) or 0.0)
+        if not np.isfinite(gen_spinup_time) or gen_spinup_time < 0:
+            raise ValueError(
+                "generative_spinup.spinup_time must be finite and non-negative, "
+                f"got {gen_spinup_time}."
+            )
+        self._generative_spinup_time = gen_spinup_time
         if settings.get("model_dir") is None:
             raise ValueError(
                 "spinup_source='generative' requires generative_spinup.model_dir "
@@ -545,12 +578,16 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         )
 
     def _grid_template(self) -> xr.Dataset:
-        """A generative-spin-up template on the requested grid, from ``stl_path``.
+        """A zero-velocity template on the requested grid, with mask from ``stl_path``.
 
         Cell-centred ``(z, y, x)`` coords from ``nx/ny/nz`` and ``bounds``, zero
-        state variables (a template's values are never used) and the
-        ``geometry_var`` obstacle mask (``1`` = obstacle) voxelised from the STL.
+        state variables (used directly as the starting state for
+        ``spinup_source="cold_start"``, and as a coordinate/mask template for
+        ``spinup_source="generative"``) and the ``geometry_var`` obstacle mask
+        (``1`` = obstacle) voxelised from the STL. Cached lazily on ``self``.
         """
+        if self._cached_grid_template is not None:
+            return self._cached_grid_template
         from omegaconf import OmegaConf
 
         assert self.stl_path is not None
@@ -572,6 +609,7 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         )
         fluid = stl_to_fluid_mask(self.stl_path, template[self.state_vars[0]])
         template[self.geometry_var] = (dims, 1.0 - fluid)
+        self._cached_grid_template = template
         return template
 
     # -- construction-time validation --------------------------------------
@@ -903,10 +941,12 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         params: Optional[xr.Dataset],
         n_internal: int,
         member: int,
+        *,
+        start_time: Optional[float] = None,
     ) -> Any:
         """Member ``member``'s :class:`InletTurbulence` over the ``n_internal``
         steps: frame ``k`` is the state after ``k`` steps, on a solver clock
-        that starts the rollout at ``spinup_time``."""
+        starting at ``start_time`` (defaults to ``spinup_time``)."""
         from pyudales.utils.inlet_turbulence_utils import resolve_inflow_schedule
 
         from pyurbanair.utils.digital_filter import derive_seed
@@ -928,21 +968,23 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         if "vertical_inflow_exponent" in params:  # the member's own alpha
             alpha = float(np.asarray(params["vertical_inflow_exponent"]).ravel()[0])
             profile = {"type": "power_law", **(profile or {}), "alpha": alpha}
+        t0 = self.spinup_time if start_time is None else float(start_time)
         knot_times, knot_angle, knot_speed = resolve_inflow_schedule(
             params, self.spinup_time, self.simulation_time
         )
         dt = self.trained_output_frequency
+        frame_times = t0 + dt * np.arange(n_internal + 1)
         return InletTurbulence.from_inflow(
             fluid=geometry.cpu().numpy() > 0.5,
             z=z,
             y=y,
             x=x,
-            frame_times=self.spinup_time + dt * np.arange(n_internal + 1),
+            frame_times=frame_times,
             interval=dt,
             knot_times=knot_times,
             knot_angle=knot_angle,
             knot_speed=knot_speed,
-            end_time=self.spinup_time + dt * n_internal,
+            end_time=float(frame_times[-1]),
             turb=cfg["filter"],
             profile_config=profile,
             seed=derive_seed(f"{cfg['seed']}_{member}"),
@@ -1064,6 +1106,19 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
                 member_index = 0
             snap = self._generative_spinup.generate([params], [member_index])[0]
             self._validate_generated_snapshot(snap)
+            if self._generative_spinup_time > 0:
+                return self._rollout_spinup_batched(
+                    [snap],
+                    [params],
+                    spinup_time=self._generative_spinup_time,
+                    first_member=member_index,
+                )[0]
+        elif self.spinup_source == "cold_start":
+            # Cold start: roll the surrogate itself from rest for spinup_time
+            # under the constant initial (t=0) inflow parameters.
+            return self._cold_start_templates_batched(
+                [params], first_member=0 if member_index is None else member_index
+            )[0]
         else:
             # Cold start: bootstrap with the CFD backend that produced the data.
             self.spinup_forward_model.spinup_time = self.spinup_time
@@ -1154,6 +1209,157 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         return xr.concat(
             [oldest] * (H - n_available) + [snap], dim="time", join="override"
         )
+
+    def _cold_start_templates_batched(
+        self,
+        params: Sequence[Optional[xr.Dataset]],
+        *,
+        first_member: int = 0,
+    ) -> list[xr.Dataset]:
+        """Build cold-start templates (zero velocity + STL mask) and spin up."""
+        base = self._grid_template()
+        if self.spinup_time <= 0.0:
+            return [self._history_window(base.copy(deep=True)) for _ in params]
+        return self._rollout_spinup_batched(
+            [base] * len(params),
+            params,
+            spinup_time=self.spinup_time,
+            first_member=first_member,
+        )
+
+    def _rollout_spinup_batched(
+        self,
+        templates: Sequence[xr.Dataset],
+        params: Sequence[Optional[xr.Dataset]],
+        *,
+        spinup_time: Optional[float] = None,
+        first_member: int = 0,
+    ) -> list[xr.Dataset]:
+        """Advance initial templates through the surrogate for ``spinup_time``.
+
+        Drives ``max(1, round(spinup_time / trained_output_frequency))`` steps
+        when ``spinup_time > 0``, using each member's constant initial (``t=0``)
+        parameters. Used for ``spinup_source="cold_start"`` (from zero velocity)
+        and optionally for ``spinup_source="generative"`` when
+        ``generative_spinup.spinup_time > 0``.
+        """
+        duration = self.spinup_time if spinup_time is None else float(spinup_time)
+        if duration <= 0.0:
+            return [self._history_window(t) for t in templates]
+        n_spinup = max(1, round(duration / self.trained_output_frequency))
+
+        chunk = self.rollout_batch_size
+        if chunk is not None and len(templates) > chunk:
+            spun: list[xr.Dataset] = []
+            for start in range(0, len(templates), chunk):
+                stop = start + chunk
+                spun.extend(
+                    self._rollout_spinup_chunk(
+                        templates[start:stop],
+                        params[start:stop],
+                        n_spinup,
+                        first_member=first_member + start,
+                    )
+                )
+            return spun
+        return self._rollout_spinup_chunk(
+            templates, params, n_spinup, first_member=first_member
+        )
+
+    def _rollout_spinup_chunk(
+        self,
+        templates: Sequence[xr.Dataset],
+        params: Sequence[Optional[xr.Dataset]],
+        n_spinup: int,
+        *,
+        first_member: int = 0,
+    ) -> list[xr.Dataset]:
+        """Run ``n_spinup`` batched spin-up steps for one chunk of members."""
+        n_members = len(templates)
+        H = self.num_history_steps
+        n_channels = self.n_state_channels
+
+        geom = torch.stack([self._build_geometry(t) for t in templates], dim=0)
+        geom_features: Optional[torch.Tensor] = None
+        if getattr(self.model, "n_geom_feature_channels", 0) > 0 and hasattr(
+            self.model, "_sdf_features"
+        ):
+            geom_features = self.model._sdf_features(geom)
+
+        inlets = None
+        if self.inlet_turbulence is not None:
+            inlets = [
+                self._build_inlet(
+                    geom[b],
+                    templates[b],
+                    params[b],
+                    n_spinup,
+                    first_member + b,
+                    start_time=0.0,
+                )
+                for b in range(n_members)
+            ]
+
+        param_vec = torch.stack(
+            [self._param_schedule(self._initial_params(p), 1)[0] for p in params],
+            dim=0,
+        )
+        current = torch.stack([self._stack_history(t) for t in templates], dim=0).to(
+            self.device
+        )
+
+        with torch.no_grad():
+            for k in range(n_spinup):
+                with torch.autocast(
+                    self.device.type,
+                    dtype=self.amp_dtype,
+                    enabled=self.amp_dtype is not None,
+                ):
+                    if geom_features is None:
+                        pred = self.model(current, param_vec, geom)
+                    else:
+                        pred = self.model(current, param_vec, geom, geom_features)
+                if self.amp_dtype is not None:
+                    pred = pred.to(self.torch_dtype)
+                if inlets is not None:
+                    pred = torch.cat(
+                        [
+                            inlet(pred[b : b + 1], k + 1)
+                            for b, inlet in enumerate(inlets)
+                        ]
+                    )
+                current = (
+                    pred
+                    if H == 1
+                    else torch.cat([current[:, n_channels:], pred], dim=1)
+                )
+
+        # `current` already holds the exact oldest-first (n_members, H * C, *grid)
+        # history buffer, even when 0 < n_spinup < H.
+        final_buf = (
+            current.cpu().numpy().reshape(n_members, H, n_channels, *current.shape[2:])
+        )
+        spun: list[xr.Dataset] = []
+        for b in range(n_members):
+            base = (
+                templates[b].isel(time=-1)
+                if "time" in templates[b].dims
+                else templates[b]
+            )
+            if H == 1:
+                snap = base.copy(deep=True)
+                for c, var in enumerate(self.state_vars):
+                    snap[var] = (base[var].dims, final_buf[b, 0, c])
+                spun.append(snap)
+            else:
+                per_time: list[xr.Dataset] = []
+                for h in range(H):
+                    snap = base.copy(deep=True)
+                    for c, var in enumerate(self.state_vars):
+                        snap[var] = (base[var].dims, final_buf[b, h, c])
+                    per_time.append(snap)
+                spun.append(xr.concat(per_time, dim="time", join="override"))
+        return spun
 
     def run_single(
         self,
@@ -1377,6 +1583,7 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
     def disable_spinup(self) -> None:
         """Disable spin-up so subsequent cold starts skip it."""
         self.spinup_time = 0.0
+        self._generative_spinup_time = 0.0
         if hasattr(self.spinup_forward_model, "disable_spinup"):
             self.spinup_forward_model.disable_spinup()
 
@@ -1417,7 +1624,7 @@ class NeuralSurrogateForwardModel(BaseForwardModel):
         loaded once per process.
         """
         clone = copy.copy(self)
-        if self.spinup_source not in ("training_data", "generative"):
+        if self.spinup_source not in ("training_data", "generative", "cold_start"):
             clone.spinup_forward_model = _clone_backend_forward_model(
                 self.spinup_forward_model, experiment_base_dir, experiment_name
             )
