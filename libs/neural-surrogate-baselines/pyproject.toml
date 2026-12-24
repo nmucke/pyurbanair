@@ -7,17 +7,20 @@ authors = [{name = "Nikolaj T. Mücke", email = "nmucke@gmail.com"}]
 dependencies = [
     "numpy>=2.3.5,<3",
     "torch>=2.4,<3",
-    "neural_surrogates",
+    "scales",
 ]
 name = "neural_surrogate_baselines"
 requires-python = ">= 3.12,<3.13"
 version = "0.1.0"
 
-# SSRollingUrbanNet wraps Microsoft Aurora (MIT). Imported lazily in
-# ssrolling/aurora_adapter.py, so Local-FNO works without it. The pixi
-# `baselines` feature installs it unconditionally (pinned there).
+# Optional dependencies for published and non-SCALES baseline architectures.
+# All heavy packages are imported lazily inside their respective modules so
+# pure-torch baselines (e.g. Local-FNO, UNetConvNeXt) work without them. The
+# pixi `baselines` feature installs them unconditionally.
 [project.optional-dependencies]
 ssrolling = ["microsoft-aurora==2.0.1"]
+p3d = ["p3d-surrogate>=0.0.4"]
+upt = ["kappamodules>=0.1.112", "einops>=0.7"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/neural_surrogate_baselines"]

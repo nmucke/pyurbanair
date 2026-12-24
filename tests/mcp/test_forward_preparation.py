@@ -28,7 +28,7 @@ import json, sys
 from mcp_server.jobs.composition import compose_forward_config
 result = compose_forward_config(sys.argv[1], [f'model={sys.argv[2]}'])
 assert result['config']['model']['name'] == sys.argv[2]
-for name in ('jax', 'torch', 'pylbm', 'pyudales', 'pypalm', 'neural_surrogates', 'pyurbanair.config.hydra_helpers'):
+for name in ('jax', 'torch', 'pylbm', 'pyudales', 'pypalm', 'scales', 'neural_surrogates', 'pyurbanair.config.hydra_helpers'):
     assert name not in sys.modules, name
 print(json.dumps(result['config']['paths']))
 """
@@ -347,3 +347,35 @@ def test_initial_state_missing_and_surrogate_cold_start(
     assert any(
         issue["field"] == "initial_state" for issue in plan["validation"]["issues"]
     )
+
+
+from mcp_server.jobs.preparation import _LEGACY_TARGETS
+
+
+@pytest.mark.parametrize("legacy_target,expected_target", sorted(_LEGACY_TARGETS.items()))  # type: ignore[misc]
+def test_artifact_architecture_migrates_legacy_tadpole_target(
+    checkout: Path, legacy_target: str, expected_target: str
+) -> None:
+    from mcp_server.jobs.preparation import _artifact_architecture
+
+    result = _artifact_architecture(
+        {
+            "architecture": {
+                "_target_": legacy_target,
+                "hidden_dim": 16,
+            }
+        },
+        checkout,
+    )
+    assert result["_target_"] == expected_target
+    assert result["hidden_dim"] == 16
+
+
+def test_artifact_architecture_rejects_unknown_legacy_target(checkout: Path) -> None:
+    from mcp_server.jobs.preparation import _artifact_architecture
+
+    with pytest.raises(ValueError):
+        _artifact_architecture(
+            {"architecture": {"_target_": "neural_surrogates.Trainer"}},
+            checkout,
+        )

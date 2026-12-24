@@ -145,7 +145,7 @@ domain = json.loads(sys.argv[2])
 training = root / 'training'
 training.mkdir(parents=True)
 OmegaConf.save(OmegaConf.create({'domain': domain, 'time': {'output_frequency': 1.0}}), training / 'config.yaml')
-architecture = {'_target_': 'neural_surrogates.UNetConvNeXt', 'base_channels': 4, 'channel_mults': [1, 2], 'depths': [1, 1], 'kernel_size': 3, 'expansion': 2}
+architecture = {'_target_': 'neural_surrogate_baselines.UNetConvNeXt', 'base_channels': 4, 'channel_mults': [1, 2], 'depths': [1, 1], 'kernel_size': 3, 'expansion': 2}
 params = ['inflow_angle', 'velocity_magnitude']
 OmegaConf.save(OmegaConf.create({'architecture': architecture, 'dataset': {'root_dir': str(training), 'state_vars': ['u', 'v', 'w'], 'param_vars': params, 'num_history_steps': 1}}), root / 'config.yaml')
 torch.save(instantiate(architecture, n_state_channels=3, n_params=2).state_dict(), root / 'weights.pt')

@@ -1,7 +1,7 @@
 """SSRollingUrbanNet's rollout training (Park & Lee 2026, §II E) on our trainer.
 
 * Roll-K: the model is unrolled over the ``K = pushforward_steps`` targets of a
-  :class:`~neural_surrogates.datasets.transition.RolloutTransitionDataset`, with
+  :class:`~scales.datasets.transition.RolloutTransitionDataset`, with
   gradients through every step (the paper trains Roll-1, then fine-tunes
   Roll-3);
 * loss ``Σ_i [MSE_i + α·L_spec,i]``, summed over the steps, not averaged:
@@ -21,7 +21,7 @@ from typing import Any
 import torch
 from neural_surrogate_baselines.local_fno.training import _Batches
 from neural_surrogate_baselines.losses import spectral_loss
-from neural_surrogates.training.base import BaseTraining
+from scales.training.base import BaseTraining
 
 
 class RolloutTrainer(BaseTraining):
@@ -38,9 +38,9 @@ class RolloutTrainer(BaseTraining):
         self.spectral_norm = spectral_norm
         super().__init__(*args, **kwargs)
         if epoch_batches is not None:
-            self.train_loader = _Batches(self.train_loader, epoch_batches, cycle=True)  # type: ignore[has-type]
+            self.train_loader = _Batches(self.train_loader, epoch_batches, cycle=True)
         if val_batches is not None:
-            self.val_loader = _Batches(self.val_loader, val_batches, cycle=False)  # type: ignore[has-type]
+            self.val_loader = _Batches(self.val_loader, val_batches, cycle=False)
 
     def _forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
         state, _, params, geometry = self._prepare_batch(batch)

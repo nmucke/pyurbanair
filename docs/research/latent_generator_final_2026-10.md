@@ -7,7 +7,7 @@ default and lives at `model_weights/best_latent_flow_matching_realistic`. It is
 the best of the models tested. It is still under-dispersed and about 30x the
 autoencoder floor in energy distance.
 
-Method and code: [neural_surrogates.md](../neural_surrogates.md) §36–39a. The
+Method and code: [scales.md](../scales.md) §36–39a. The
 superseded working notes are in `docs/archive/research/`
 (`latent_generator_results_2026-10.md`, `latent_generator_seed_ensemble_2026-10.md`).
 The plans are in `docs/plans/implemented/`: `neural_surrogates/07_latent_flow_matching_spinup.md`,

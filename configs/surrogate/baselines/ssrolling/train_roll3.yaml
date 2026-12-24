@@ -49,7 +49,7 @@ dataloader:
   # Whole-frame reads mostly wait on the file system: more workers overlap it.
   num_workers: 16
   collate_fn:
-    _target_: neural_surrogates.datasets.transition.transition_collate
+    _target_: scales.datasets.transition.transition_collate
     _partial_: true
 dataset:
   _target_: neural_surrogate_baselines.RolloutTransitionDataset

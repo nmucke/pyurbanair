@@ -13,10 +13,7 @@ from aurora.model.film import AdaptiveLayerNorm
 from neural_surrogate_baselines.losses import spectral_loss
 from neural_surrogate_baselines.ssrolling.model import SSRollingUrbanNet
 from neural_surrogate_baselines.ssrolling.training import RolloutTrainer
-from neural_surrogates.datasets.transition import (
-    RolloutTransitionDataset,
-    transition_collate,
-)
+from scales.datasets.transition import RolloutTransitionDataset, transition_collate
 from torch.utils.data import DataLoader
 
 NZ, NY, NX = 6, 20, 20

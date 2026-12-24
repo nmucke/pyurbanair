@@ -35,7 +35,7 @@ lora:
   rank: 32
   alpha: 64
   dropout: 0.0
-  target_preset: tadpole_encdec
+  target_preset: encdec
   target_modules: null
   modules_to_save: []
   fused_forward: false
@@ -50,7 +50,7 @@ trainable_modules:
 recompute_normalization: false
 
 trainer:
-  _target_: neural_surrogates.Trainer
+  _target_: scales.Trainer
   num_epochs: 10
   patience: 10
   checkpoint_every: 1
@@ -78,13 +78,13 @@ batch_sampler:
 dataloader:
   num_workers: 16
   collate_fn:
-    _target_: neural_surrogates.datasets.transition.transition_collate
+    _target_: scales.datasets.transition.transition_collate
     _partial_: true
 
 dataset:
   # Every intermediate target, for rollout_loss: sum; final reads the same
   # data and ignores them.
-  _target_: neural_surrogates.RolloutTransitionDataset
+  _target_: scales.RolloutTransitionDataset
   # null: take these from the pretrained model.
   param_vars: null
   num_history_steps: null

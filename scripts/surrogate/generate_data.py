@@ -480,7 +480,7 @@ def _spinup(
 
 def _inlet_turbulence_attrs(cfg: DictConfig, model: Any) -> dict[str, Any]:
     """uDALES's inlet turbulence seed and the global driver record the next run
-    starts at, for neural_surrogates.inlet_turbulence.InletTurbulence to replay:
+    starts at, for scales.inlet_turbulence.InletTurbulence to replay:
     samples on one model continue its clock. Empty without inlet turbulence."""
     if cfg.model.name != "pyudales":
         return {}

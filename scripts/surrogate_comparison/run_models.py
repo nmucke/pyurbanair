@@ -31,7 +31,7 @@ Persistence is not written: compute_metrics.py derives it from the truth.
 A rerun into the same run dir first removes the earlier rollouts and models.yaml.
 
 `inlet_turbulence.enabled` adds uDALES' inlet turbulence to every predicted
-frame (neural_surrogates.inlet_turbulence.InletTurbulence; the corpus must
+frame (scales.inlet_turbulence.InletTurbulence; the corpus must
 have been generated with it), outside the timed inference. The setting is
 then recorded in models.yaml and the rollouts' `inlet_turbulence_seed` attr
 (`truth`: the truth run's own realization, else the seed).
@@ -48,7 +48,7 @@ model that makes its own). It works with either `apply`. Only then are
 
 `periodic_y` makes every model y-periodic at inference (circular y padding in
 its convolutions, y-periodic SDF features:
-neural_surrogates.periodic.make_periodic_y), for uDALES' y-periodic domains.
+scales.periodic.make_periodic_y), for uDALES' y-periodic domains.
 It is then recorded in models.yaml and the rollouts' `periodic_y` attr (1).
 
 Both settings apply to every model. A `models` entry may instead be a mapping
@@ -73,6 +73,7 @@ import torch
 import xarray
 from omegaconf import DictConfig, OmegaConf
 from omegaconf.errors import ConfigKeyError
+from scales.checkpoint import load_checkpoint_config
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 
@@ -102,10 +103,7 @@ def run(cfg: DictConfig) -> None:
     labels = _labels([d for d, _, _ in entries], [n for _, n, _ in entries])
     settings = dict(zip(labels, (s for _, _, s in entries)))
     signatures = _check_same_data(
-        {
-            label: OmegaConf.load(pathlib.Path(d) / "config.yaml")
-            for label, d in labels.items()
-        }
+        {label: load_checkpoint_config(pathlib.Path(d)) for label, d in labels.items()}
     )
     models = {
         label: load_model(d, dev, periodic_y=settings[label].periodic_y)

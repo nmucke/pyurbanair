@@ -31,7 +31,7 @@ lora:
 recompute_normalization: false
 
 trainer:
-  _target_: neural_surrogates.Trainer
+  _target_: scales.Trainer
   num_epochs: 50
   patience: 10
   lr_warmup_epochs: 3
@@ -40,7 +40,7 @@ trainer:
   grad_unroll_steps: 2
   # Which rollout steps the loss supervises: final (the last one only) or sum
   # (the mean of every step's loss; needs dataset._target_:
-  # neural_surrogates.RolloutTransitionDataset). Validation always uses final.
+  # scales.RolloutTransitionDataset). Validation always uses final.
   rollout_loss: final
 
 optimizer:
@@ -53,11 +53,11 @@ batch_sampler:
 
 dataloader:
   collate_fn:
-    _target_: neural_surrogates.datasets.transition.transition_collate
+    _target_: scales.datasets.transition.transition_collate
     _partial_: true
 
 dataset:
-  _target_: neural_surrogates.TransitionDataset
+  _target_: scales.TransitionDataset
   # The new data to fine-tune on.
   root_dir: ${paths.training_data_dir}/pyudales_realistic
   param_vars: null
