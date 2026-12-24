@@ -6,7 +6,7 @@ name: neural_surrogate
 solver_name: pylbm
 
 forward_model:
-  _target_: neural_surrogates.NeuralSurrogateForwardModel
+  _target_: scales.ScalesForwardModel
   # Keep nested nodes (spinup_forward_model) as raw config so the surrogate
   # can fill in n_state_channels / n_params itself and build the spin-up
   # backend in memory.
@@ -52,7 +52,7 @@ forward_model:
   # neural_surrogate_generative.yaml for the block). null = off.
   inlet_turbulence: null
   # Make the network y-periodic at inference (circular y padding,
-  # neural_surrogates.periodic.make_periodic_y).
+  # scales.periodic.make_periodic_y).
   periodic_y: false
 
   # Optional: voxelise this geometry for the network's geometry channel. When
@@ -63,10 +63,9 @@ forward_model:
   # --- spin-up source ------------------------------------------------------
   # How the assimilation obtains each member's initial field:
   #   forward_model  -> run the CFD spin-up backend below (faithful, expensive)
-  #   training_data  -> warm-start from training snapshots loaded by run_esmda
-  #                     (see the model-level `training_data_spinup` block below);
-  #                     the surrogate itself never runs a spin-up in this mode, so
-  #                     a cold start (state is None) is an error.
+  #   training_data  -> warm-start-only mode: the surrogate itself never runs
+  #                     a spin-up in this mode, so a cold start (state is None)
+  #                     is an error (caller supplies the initial state).
   #   generative     -> sample the cold-start field from a trained latent
   #                     generator (train_latent_generator.py artifact) conditioned
   #                     on each member's CURRENT parameters; regenerated on every
@@ -92,7 +91,7 @@ forward_model:
     num_sampling_steps: null # Euler steps; null -> the artifact's validated default
     # AE decode mode of the samples; null -> the AE's own. local_blend on a local
     # AE reduces tile seams, at the cost of slightly smoother small scales near
-    # them (docs/neural_surrogates.md §36).
+    # them (docs/scales.md §36).
     decode_spatial_mode: null
     # Accept a geometry the generator was not trained on (only its cell
     # spacing is checked); false refuses anything outside supported_geometries.
@@ -133,27 +132,13 @@ forward_model:
     output_frequency: ${time.output_frequency}
     spinup_time: ${time.spinup_time}
 
-# --- training-data warm start (consumed by scripts/esmda/run_esmda.py) -----------
-# Active only when this model is the assimilation model AND
-# forward_model.spinup_source is "training_data". run_esmda then seeds the first
-# assimilation window from training trajectories: each ensemble member starts
-# from the LAST frame of a training sample (streamed one frame at a time to
-# disk, so the full ensemble never sits in RAM) and its prior inflow params are
-# anchored to that sample's final inflow value (the AR2 prior draw's shape is
-# kept; only its level is pinned). Ignored by run_forward_model and by the CFD
-# spin-up source.
-training_data_spinup:
-  root: null          # training_data root; null -> trained model's dataset.root_dir
-  split: train        # which split to draw the initial snapshots from
-  initial_param_jitter_scale: 0.01  # jitter on reused samples when ensemble > split
-
 prepare:
   _target_: pyurbanair.config.hydra_helpers.prepare_neural_surrogate
   spinup_backend: pyudales
   python_or_matlab: python
 
 ensemble_model:
-  _target_: neural_surrogates.NeuralSurrogateEnsembleForwardModel
+  _target_: scales.ScalesEnsembleForwardModel
   _convert_: all
   ensemble_size: ${ensemble.ensemble_size}
   num_parallel_processes: ${ensemble.num_parallel_processes}

@@ -31,7 +31,7 @@ the t = 0 history `params_hist_for(traj, 0)`. Per geometry, one at a time:
 Draw k's initial noise depends only on (`seed`, sample, k), so every model
 sees the same noise (common random numbers for paired model comparisons), and
 probe draw k uses draw k's noise. The metrics, per geometry and variable, over
-fluid cells (neural_surrogates.generator_evaluation):
+fluid cells (scales.generator_evaluation):
 
   bias_*        squared ensemble-mean bias, raw / debiased / standardised by
                 the mean real variance
@@ -91,9 +91,9 @@ import numpy as np
 import torch
 import xarray
 from matplotlib import pyplot as plt
-from neural_surrogates import generator_evaluation as ge
-from neural_surrogates.architectures.tadpole_latent_flow import SAMPLER_NFE_PER_STEP
 from omegaconf import DictConfig, OmegaConf
+from scales import generator_evaluation as ge
+from scales.architectures.spinup_generator import SAMPLER_NFE_PER_STEP
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 

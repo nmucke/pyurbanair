@@ -102,7 +102,7 @@ Each raster is meshed by greedy-decomposing every height level into rectangles,
 extruding each to a box from z=0 to its height, and **boolean-unioning** the
 boxes (via `manifold3d`) into one **watertight manifold** per city. The union
 removes the coincident interior walls between abutting buildings, so ray-based
-`trimesh.mesh.contains` — and hence `neural_surrogates.geometry.stl_to_fluid_mask` —
+`trimesh.mesh.contains` — and hence `scales.geometry.stl_to_fluid_mask` —
 voxelises the geometry exactly (verified 100% vs the raster).
 
 - **No separate ground sheet.** An open sheet reintroduces ray ambiguity at its

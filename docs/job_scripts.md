@@ -124,7 +124,7 @@ sbatch job_scripts/snellius/assimilation_workflow.slurm smoother \
 
 The size-B field autoencoder on the realistic uDALES corpus, trained on a
 re-chunked copy of the data on scratch (`prechunk`, see
-[neural_surrogates.md](neural_surrogates.md) §29). First an optional CPU job
+[scales.md](scales.md) §29). First an optional CPU job
 that only makes the copy, then the GPU training once it succeeded:
 
 ```bash
@@ -181,7 +181,7 @@ earlier layout load as they are; a DFT on this one also needs
 
 The flow-matching generator on the realistic corpus, trained on a cache of the
 frozen autoencoder's latents (`latent_cache`, see
-[neural_surrogates.md](neural_surrogates.md) §38). First one GPU job encodes
+[scales.md](scales.md) §38). First one GPU job encodes
 every train/val frame, then the training reads the latents instead of the
 states and skips the encoder. `latent_generator_architecture` picks the
 velocity net (options in §38) and with it the default run `name`:

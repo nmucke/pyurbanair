@@ -7,7 +7,7 @@ sensor data.
 
 [![scripts](https://github.com/nmucke/pyurbanair/actions/workflows/tests-scripts.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-scripts.yml)
 [![data-assimilation](https://github.com/nmucke/pyurbanair/actions/workflows/tests-data-assimilation.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-data-assimilation.yml)
-[![neural-surrogates](https://github.com/nmucke/pyurbanair/actions/workflows/tests-neural-surrogates.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-neural-surrogates.yml)
+[![scales](https://github.com/nmucke/pyurbanair/actions/workflows/tests-scales.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-scales.yml)
 [![pyudales](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pyudales.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pyudales.yml)
 [![pylbm](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pylbm.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pylbm.yml)
 [![pypalm](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pypalm.yml/badge.svg)](https://github.com/nmucke/pyurbanair/actions/workflows/tests-pypalm.yml)
@@ -88,7 +88,7 @@ workflows/   shell pipelines: a run followed by its post-processing
 geometries/  case inputs, one folder per case (STL, uDALES and PALM
              templates), plus the UrbanTALES training-geometry templates
 src/         pyurbanair: the base classes every backend inherits
-libs/        pylbm, pyudales, pypalm, neural-surrogates, neural-surrogate-baselines,
+libs/        pylbm, pyudales, pypalm, scales, neural-surrogate-baselines,
              data-assimilation, evaluation, visualization, mcp-server
 tests/       one folder per package, plus tests of scripts/ and configs/
 docs/        reference documentation
@@ -103,7 +103,7 @@ archive/     the previous configs, scripts and tests (not maintained; dev only)
 | Configs, scripts and workflows | [docs/scripts_and_configs.md](docs/scripts_and_configs.md), config keys in [configs/README.md](configs/README.md) |
 | Cases and geometries | [geometries/README.md](geometries/README.md) |
 | Data assimilation | [docs/data_assimilation.md](docs/data_assimilation.md) |
-| Neural surrogates | [docs/neural_surrogates.md](docs/neural_surrogates.md) |
+| Neural surrogates (SCALES) | [docs/scales.md](docs/scales.md) |
 | Published surrogate baselines | [docs/neural_surrogate_baselines.md](docs/neural_surrogate_baselines.md) |
 | Evaluation metrics and figures | [docs/evaluation.md](docs/evaluation.md) |
 | Backends | [pylbm](docs/pylbm.md), [pyudales](docs/pyudales.md), [pypalm](docs/pypalm.md) |

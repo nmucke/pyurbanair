@@ -707,7 +707,7 @@ flow-through-time requirement, roughly 6 x `Lx / (bulk streamwise speed)`.
 Measured on a 764 m domain given 2 flow-throughs, the first saved frame still
 carried a 27% inlet->outlet velocity deficit. The random-geometry generator
 sizes it per geometry (`training_data.adaptive_spinup`, see
-[neural_surrogates.md](neural_surrogates.md)).
+[scales.md](scales.md)).
 
 **`profile_config.z_ref` defaults to the domain top.** `build_profile_shape`
 falls back to `zsize` when `z_ref` is unset (`vertical_profile.py`

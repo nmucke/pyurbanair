@@ -18,7 +18,7 @@ from typing import Any, Iterator
 import numpy as np
 import torch
 from neural_surrogate_baselines.losses import masked_rmse
-from neural_surrogates.training.base import BaseTraining
+from scales.training.base import BaseTraining
 
 
 class _Batches:
@@ -70,9 +70,9 @@ class LocalFNOTrainer(BaseTraining):
         self.lr_step_gamma = lr_step_gamma
         super().__init__(*args, **kwargs)
         if epoch_batches is not None:
-            self.train_loader = _Batches(self.train_loader, epoch_batches, cycle=True)  # type: ignore[has-type]
+            self.train_loader = _Batches(self.train_loader, epoch_batches, cycle=True)
         if val_batches is not None:
-            self.val_loader = _Batches(self.val_loader, val_batches, cycle=False)  # type: ignore[has-type]
+            self.val_loader = _Batches(self.val_loader, val_batches, cycle=False)
 
     def _build_lr_scheduler(self) -> torch.optim.lr_scheduler.LRScheduler | None:
         if self.lr_step_gamma is None:

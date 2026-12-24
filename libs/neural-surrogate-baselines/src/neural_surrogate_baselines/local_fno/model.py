@@ -25,8 +25,8 @@ import torch
 import torch.nn.functional as F
 from neural_surrogate_baselines.local_fno.patches import PatchGrid
 from neural_surrogate_baselines.local_fno.spectral import SpectralConv3d
-from neural_surrogates.sdf import n_sdf_feature_channels, normalize_sdf_mode
-from neural_surrogates.sdf import sdf_features as compute_sdf_features
+from scales.sdf import n_sdf_feature_channels, normalize_sdf_mode
+from scales.sdf import sdf_features as compute_sdf_features
 from torch import nn
 
 

@@ -14,7 +14,7 @@ defaults:
 task: latent_generator
 autoencoder_dir: ${paths.weights_dir}/tadpole_ae_s
 architecture:
-  _target_: neural_surrogates.TadpoleLatentGenerator
+  _target_: scales.SpinupGenerator
   param_history_steps: 12
   # hidden_size, n_layers, the skips and velocity_conditioning come from
   # configs/latent_generator_architecture/. velocity_conditioning is how params
@@ -25,7 +25,7 @@ architecture:
   film_hidden: 256  # width of the conditioning embedding every adaLN block reads
   mlp_ratio: 4
   use_checkpoint: false
-  # Optional, absent = off (docs/neural_surrogates.md, "Compact velocity nets";
+  # Optional, absent = off (docs/scales.md, "Compact velocity nets";
   # gaussian_skip, head_hidden, head_layers, mlp_hidden: see the group files):
   # gaussian_eig_floor: 1.0e-4  # floor of the Sigma eigenvalues (gaussian_skip)
   # prediction: data            # net predicts the clean sample (absent: velocity)
@@ -53,7 +53,7 @@ physical_metadata:
   geometry_mask_convention: "blanking: 1 = obstacle; model fluid mask = 1 - blanking"
   notes: ""
 trainer:
-  _target_: neural_surrogates.LatentFlowMatchingTrainer
+  _target_: scales.LatentFlowMatchingTrainer
   # Floor of the cosine schedule: the loss still improves at the end of a run.
   lr_min: 1.0e-5
   compile_dynamic: null
@@ -69,10 +69,10 @@ batch_sampler:
 dataloader:
   num_workers: 8
   collate_fn:
-    _target_: neural_surrogates.snapshot_history_collate
+    _target_: scales.snapshot_history_collate
     _partial_: true
 dataset:
-  _target_: neural_surrogates.SnapshotHistoryDataset
+  _target_: scales.SnapshotHistoryDataset
   param_vars: [inflow_angle, velocity_magnitude]
   param_history_steps: ${architecture.param_history_steps}
   time_stride: 1

@@ -26,6 +26,7 @@ FORBIDDEN = (
     "pylbm",
     "pyudales",
     "pypalm",
+    "scales",
     "neural_surrogates",
     "hydra",
     "omegaconf",
