@@ -70,8 +70,8 @@ def main() -> None:
     sys.path.insert(0, str(root / "scripts" / "utils"))
     from hydra import compose, initialize_config_dir
     from hydra.utils import instantiate
-    from neural_surrogates.sdf import sdf_features
     from omegaconf import OmegaConf
+    from scales.sdf import sdf_features
     from tasks import TASKS
 
     with initialize_config_dir(str(root / "configs"), version_base=None):

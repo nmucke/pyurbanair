@@ -16,11 +16,11 @@ parameter / state estimation.
   - `pylbm`  — Lattice Boltzmann (Geir Evensen). STL geometry. Optional CUDA.
   - `pyudales` — uDALES v2.2.0. Staggered grid; Matlab or Python preprocessing.
   - `pypalm` — PALM model system. Imports lazily (compiles on first import).
-- **`neural-surrogates`** — a learned one-step surrogate usable as a fourth
-  backend.
+- **`scales`** — the SCALES latent-space neural surrogate (autoencoder,
+  time stepper, generative spin-up) usable as a fourth backend.
 - **`neural-surrogate-baselines`** — re-implemented published surrogates
-  (Local-FNO, SSRollingUrbanNet) behind the same stepper contract, for
-  comparison.
+  (Local-FNO, SSRollingUrbanNet) and moved baseline architectures (`P3D`,
+  `UNetConvNeXt`, `UPT`) behind the same stepper contract, for comparison.
 - **`data-assimilation`** implements ESMDA, the EnKF family and the
   ESMDA × filter hybrid in JAX.
 - **`pyurbanair`** (top-level package) holds the base classes that *every*
@@ -39,7 +39,7 @@ guide only summarizes:
 |---|---|
 | Hydra configs (`configs/`), the scripts (`scripts/`) and `workflows/` | [scripts_and_configs.md](scripts_and_configs.md); every key and override in [configs/README.md](../configs/README.md) |
 | ESMDA, filtering, the hybrid, observation operator, localization, state reduction | [data_assimilation.md](data_assimilation.md) |
-| Neural surrogates (architectures, training, rollout, domain decomposition) | [neural_surrogates.md](neural_surrogates.md) |
+| SCALES neural surrogate (autoencoder, time stepper, generative spin-up, LoRA) | [scales.md](scales.md) |
 | Published surrogate baselines and their comparison | [neural_surrogate_baselines.md](neural_surrogate_baselines.md) |
 | The LBM backend (compile, `infile.in`, STL geometry, CUDA, warm starts) | [pylbm.md](pylbm.md) |
 | The uDALES backend (`namoptions`, staggered grid, nudging, dt watchdog, discrepancy) | [pyudales.md](pyudales.md) |
@@ -126,11 +126,11 @@ libs/pyudales/src/pyudales/        # uDALES wrapper; explicit cached solver prep
   python_udgeom/                   # Python preprocessing alternative to Matlab
   utils/                           # namoptions, nudging, ncpu, warm-start, run_monitor, ...
 libs/pypalm/src/pypalm/            # PALM wrapper. Same shape (+ direct_palm.py, stl_to_palm.py).
-libs/neural-surrogates/src/neural_surrogates/   # Learned one-step CFD surrogate (PyTorch)
-  forward_model.py, ensemble_forward_model.py   # NeuralSurrogate{,Ensemble}ForwardModel
-  architectures/                   # p3d, unet_convnext, upt, simple_conv, domain_decomposed, tadpole_*
-  datasets/, training/, finetuning/
-libs/neural-surrogate-baselines/src/neural_surrogate_baselines/   # Published surrogates (Local-FNO, SSRollingUrbanNet)
+libs/scales/src/scales/           # SCALES latent surrogate (PyTorch)
+  forward_model.py, ensemble_forward_model.py   # Scales{,Ensemble}ForwardModel
+  architectures/                   # autoencoder, time_stepper, spinup_generator, skip_mixing, geometry_branch, velocity_net
+  datasets/, training/, finetuning/, checkpoint.py
+libs/neural-surrogate-baselines/src/neural_surrogate_baselines/   # Local-FNO, SSRollingUrbanNet, P3D, UNetConvNeXt, UPT
 
 scripts/                           # Scripts you run; their shared helpers are in utils/.
   run_forward.py                   # Forward sim — single/ensemble, extra windows
@@ -439,17 +439,18 @@ A single-member run drops the `ensemble` dim with `.isel(ensemble=0, drop=True)`
   interpolated from `zw_3d`) so all three velocity components share one `z`.
 
 ### neural_surrogate (learned fourth backend)
-Read [neural_surrogates.md](neural_surrogates.md) before editing here. A few
+Read [scales.md](scales.md) before editing here. A few
 gotchas worth knowing up front:
-- Stepper presets are `<family>_<size>` entries in
+- Stepper baseline presets are `<family>_<size>` entries in
   [configs/surrogate/architectures.yaml](../configs/surrogate/architectures.yaml)
-  (`p3d`, `unet_convnext`, `upt`).
+  (`p3d`, `unet_convnext`, `upt`), now instantiated from
+  `neural_surrogate_baselines` ([neural_surrogate_baselines.md](neural_surrogate_baselines.md)).
 - UPT's `normalize=True` and `predict_residual=True` are load-bearing (see the
-  docstring in [architectures/upt.py](../libs/neural-surrogates/src/neural_surrogates/architectures/upt.py));
+  docstring in [upt.py](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/upt.py));
   normalization stats are baked into the checkpoint via `set_normalization`.
-- `spinup_source: generative` (Tadpole latent generator) samples the window-0
+- `spinup_source: generative` (`SpinupGenerator` latent generator) samples the window-0
   field instead of running a CFD spin-up; contract in
-  [neural_surrogates.md](neural_surrogates.md) Part I.
+  [scales.md](scales.md) Part I.
 
 ## 8. Adding a new component — recipes
 
@@ -554,5 +555,6 @@ select it with `'smoothing.smoother=${smoother.<name>}'` (or the matching slot).
 | Truth source / spin-up skip | `assimilation.truth_dir`, `assimilation.truth_start_time`; `make_truth`, `open_truth` in [helper_functions.py](../scripts/utils/helper_functions.py) |
 | DA metrics + figures | [libs/evaluation/](../libs/evaluation/src/evaluation/), [compute_metrics.py](../scripts/compute_metrics.py), [visualize_assimilation.py](../scripts/visualize_assimilation.py) |
 | uDALES dt-collapse handling | [run_monitor.py](../libs/pyudales/src/pyudales/utils/run_monitor.py) |
-| Neural-surrogate architectures | [architectures/](../libs/neural-surrogates/src/neural_surrogates/architectures/), [configs/surrogate/architectures.yaml](../configs/surrogate/architectures.yaml) |
+| SCALES architectures | [architectures/](../libs/scales/src/scales/architectures/) |
+| Baseline architectures | [neural-surrogate-baselines/](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/), [configs/surrogate/architectures.yaml](../configs/surrogate/architectures.yaml) |
 | Test fixture composition | [tests/conftest.py](../tests/conftest.py) (`compose` + `tests/configs/` overlays) |

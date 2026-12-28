@@ -169,6 +169,44 @@ def _canonical(value: Any) -> bytes:
     ).encode()
 
 
+# Legacy checkpoint target names rewritten before checking trusted targets,
+# without importing scales or torch (the mcp env omits both).
+# This is the architecture/forward-model subset of scales.checkpoint.LEGACY_TARGET_MAP.
+_LEGACY_TARGETS: dict[str, str] = {
+    "neural_surrogates.TadpoleAE": "scales.Autoencoder",
+    "neural_surrogates.architectures.tadpole_ae.TadpoleAE": "scales.Autoencoder",
+    "neural_surrogates.TadpoleTimeStepper": "scales.TimeStepper",
+    "neural_surrogates.architectures.tadpole_stepper.TadpoleTimeStepper": "scales.TimeStepper",
+    "neural_surrogates.TadpoleLatentGenerator": "scales.SpinupGenerator",
+    "neural_surrogates.architectures.tadpole_latent_flow.TadpoleLatentGenerator": "scales.SpinupGenerator",
+    "neural_surrogates.NeuralSurrogateForwardModel": "scales.ScalesForwardModel",
+    "neural_surrogates.NeuralSurrogateEnsembleForwardModel": "scales.ScalesEnsembleForwardModel",
+    "neural_surrogates.P3D": "neural_surrogate_baselines.P3D",
+    "neural_surrogates.architectures.p3d.P3D": "neural_surrogate_baselines.P3D",
+    "neural_surrogates.UNetConvNeXt": "neural_surrogate_baselines.UNetConvNeXt",
+    "neural_surrogates.architectures.unet_convnext.UNetConvNeXt": "neural_surrogate_baselines.UNetConvNeXt",
+    "neural_surrogates.UPT": "neural_surrogate_baselines.UPT",
+    "neural_surrogates.architectures.upt.UPT": "neural_surrogate_baselines.UPT",
+}
+
+
+def _rewrite_legacy_targets(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: (
+                _LEGACY_TARGETS[value]
+                if key == "_target_"
+                and isinstance(value, str)
+                and value in _LEGACY_TARGETS
+                else _rewrite_legacy_targets(value)
+            )
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_rewrite_legacy_targets(item) for item in node]
+    return node
+
+
 def _artifact_architecture(raw: dict[str, Any], repo_root: Path) -> dict[str, Any]:
     """Resolve artifact references before checking every executable target."""
     validate_resolvers(raw)
@@ -184,7 +222,7 @@ def _artifact_architecture(raw: dict[str, Any], repo_root: Path) -> dict[str, An
     resolved = OmegaConf.to_container(architecture, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
         raise ValueError("exported architecture must resolve to a mapping")
-    result = cast(dict[str, Any], resolved)
+    result = cast(dict[str, Any], _rewrite_legacy_targets(resolved))
     validate_targets(result, repo_root)
     return result
 
@@ -408,7 +446,7 @@ def code_identity(repo_root: str | Path, backend: str) -> dict[str, Any]:
     ]
     # Nested surrogate spin-up and auxiliary generator dependencies are relevant.
     names = (
-        ("pylbm", "pyudales", "pypalm", "neural-surrogates")
+        ("pylbm", "pyudales", "pypalm", "scales", "neural-surrogate-baselines")
         if backend == "neural_surrogate"
         else (backend,)
     )
@@ -678,7 +716,7 @@ class PreparationService:
         selected_backends = {backend}
         for _, active_model in _active_models(config):
             active_backend = str(active_model.get("_target_", "")).split(".")[0]
-            if active_backend == "neural_surrogates":
+            if active_backend == "scales":
                 active_backend = "neural_surrogate"
             if active_backend in prerequisites["backends"]:
                 selected_backends.add(active_backend)
@@ -852,7 +890,7 @@ class PreparationService:
                         )
                     )
             if (
-                backend == "neural_surrogates"
+                backend == "scales"
                 and str(model.get("device", "cpu")).startswith("cuda")
                 and os.environ.get("CUDA_VISIBLE_DEVICES") in ("", "-1")
             ):

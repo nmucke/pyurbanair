@@ -29,8 +29,8 @@ import sys
 
 import hydra
 from hydra.utils import instantiate
-from neural_surrogates.training.data_utils import build_loader
 from omegaconf import DictConfig, OmegaConf
+from scales.training.data_utils import build_loader
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 

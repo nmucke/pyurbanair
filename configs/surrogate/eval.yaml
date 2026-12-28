@@ -21,7 +21,7 @@ seed: 0
 data_dir: null
 
 # Inference-time uDALES inlet turbulence added to every frame `stepper`
-# predicts (neural_surrogates.inlet_turbulence.InletTurbulence); needs a corpus
+# predicts (scales.inlet_turbulence.InletTurbulence); needs a corpus
 # generated with it.
 inlet_turbulence:
   enabled: false
@@ -38,7 +38,7 @@ inlet_turbulence:
   ramp_width: 4
 # Inference-time y-periodicity of the `stepper` models (uDALES domains are
 # periodic in y): circular y padding in every conv and y-periodic SDF features
-# (neural_surrogates.periodic.make_periodic_y); no retraining.
+# (scales.periodic.make_periodic_y); no retraining.
 periodic_y: false
 
 stepper:

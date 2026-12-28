@@ -9,7 +9,7 @@ on:
   pull_request:
     paths:
       - "libs/neural-surrogate-baselines/**"
-      - "libs/neural-surrogates/**"
+      - "libs/scales/**"
       - "tests/neural_surrogate_baselines/**"
       - "configs/surrogate/**"
       - "configs/model/neural_surrogate.yaml"

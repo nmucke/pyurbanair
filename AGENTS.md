@@ -33,7 +33,7 @@ scripts/    the scripts you run (run_*, compute_metrics, visualize_*, comparison
 workflows/  shell pipelines: a run followed by its post-processing
 geometries/ case inputs: one folder per case (STL, namoptions, _p3d), urbantales/
 src/        pyurbanair: base classes every backend inherits
-libs/       pylbm, pyudales, pypalm, neural-surrogates, neural-surrogate-baselines,
+libs/       pylbm, pyudales, pypalm, scales, neural-surrogate-baselines,
             data-assimilation, evaluation, visualization, mcp-server, pycity4cfd,
             user-interface (each an editable package)
 tests/      one folder per package; tests/scripts/ for scripts, configs, workflows
@@ -46,7 +46,8 @@ EnKF, hybrid) is in JAX and never depends on a specific solver: backends plug
 in through `BaseForwardModel` / `BaseEnsembleForwardModel`.
 
 Vendored code (`libs/pyudales/u-dales/`, `libs/pypalm/palm_model_system/`,
-`libs/pylbm/LBM/`, `neural_surrogates/architectures/_tadpole/` and `_upt/`,
+`libs/pylbm/LBM/`, `libs/scales/src/scales/architectures/_tadpole/`,
+`libs/neural-surrogate-baselines/src/neural_surrogate_baselines/_upt/`,
 `libs/visualization/src/visualization/web/vendor/`) is upstream: don't edit it.
 
 ## Read the right doc first
@@ -61,7 +62,7 @@ Before editing, read the doc for the area you touch, and only that one.
 | uDALES (`libs/pyudales`) | [docs/pyudales.md](docs/pyudales.md) |
 | PALM (`libs/pypalm`) | [docs/pypalm.md](docs/pypalm.md) |
 | Data assimilation (`libs/data-assimilation`) | [docs/data_assimilation.md](docs/data_assimilation.md) |
-| Neural surrogates (`libs/neural-surrogates`, `scripts/surrogate/`) | [docs/neural_surrogates.md](docs/neural_surrogates.md) |
+| SCALES neural surrogate (`libs/scales`, `scripts/surrogate/`) | [docs/scales.md](docs/scales.md) |
 | Published baselines (`libs/neural-surrogate-baselines`, `configs/surrogate/baselines/`) | [docs/neural_surrogate_baselines.md](docs/neural_surrogate_baselines.md) |
 | Metrics and figures (`libs/evaluation`) | [docs/evaluation.md](docs/evaluation.md) |
 | MCP server (`libs/mcp-server`) | [docs/mcp.md](docs/mcp.md) |

@@ -10,7 +10,7 @@ defaults:
 task: autoencoder
 name: tadpole_ae_s
 architecture:
-  _target_: neural_surrogates.TadpoleAE
+  _target_: scales.Autoencoder
   size: S
   spatial_mode: local
   halo_size: 16
@@ -24,29 +24,23 @@ architecture:
   pretrained: none
   max_internal_batchsize: null
   normalize: true
-discriminator: null
-# Weights of the KL, geometry-reconstruction and optional adversarial terms
+# Weights of the KL and geometry-reconstruction terms
 # (the field reconstruction itself uses the shared `loss`).
 loss_weights:
   kl_weight: 1.0e-3
   geometry_recon_weight: 0.1
-  adv_weight: 1.0e-4
-  adv_start_step: 1000
-  adv_ramp_steps: 1000
-  adaptive_adv_weight: true
-  disc_recon_threshold: null
 trainer:
-  _target_: neural_surrogates.AutoencoderTrainer
+  _target_: scales.AutoencoderTrainer
 batch_sampler:
   batch_size: 8
   cell_budget: 393216
 dataloader:
   num_workers: 16
   collate_fn:
-    _target_: neural_surrogates.snapshot_collate
+    _target_: scales.snapshot_collate
     _partial_: true
 dataset:
-  _target_: neural_surrogates.SnapshotDataset
+  _target_: scales.SnapshotDataset
   time_stride: 1
   random_crop_size: 64
 # Optional lossless re-chunked copy of the training states (storage only:

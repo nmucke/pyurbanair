@@ -98,7 +98,7 @@ def test_prechunked_stepper_reads_source_params_and_stats(
     training_data: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from neural_surrogates.training import data_utils
+    from scales.training import data_utils
 
     compute = data_utils._compute_normalization_stats
     streamed: list[Any] = []
@@ -197,8 +197,8 @@ def test_finetune_dft_rollout_and_export(
     trained: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from neural_surrogates import Trainer
-    from neural_surrogates.finetuning import resolve_target_modules
+    from scales import Trainer
+    from scales.finetuning import resolve_target_modules
 
     # Every training-mode model call carries gradients: backprop through the
     # whole rollout.
@@ -284,7 +284,7 @@ def test_prechunk_max_buffer_mb_forwards_and_matches_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import xarray as xr
-    from neural_surrogates.datasets import rechunk
+    from scales.datasets import rechunk
 
     seen: list[float] = []
     real_prepare = rechunk.prepare_rechunked_dataset
@@ -530,7 +530,7 @@ def test_latent_generator_trains_from_the_cache(
 def test_adaln_latent_generator_rebuilds_from_its_config(
     tmp_path: pathlib.Path, trained: dict[str, Any]
 ) -> None:
-    from neural_surrogates.architectures.latent_velocity_adaln import AdaLNVelocityNet
+    from scales.architectures.velocity_net import AdaLNVelocityNet
 
     eval_common = load_script("scripts/utils/eval_common.py")
     cfg = _latent_cache_cfg(
@@ -675,7 +675,7 @@ def test_latent_generator_architecture_builds(
     """Each velocity-net option, made shallow and narrow, builds on a tiny
     autoencoder and gives a finite velocity of the latent's shape."""
     pytest.importorskip("diffusers")
-    from tests.neural_surrogates._latent_generator_fixtures import (
+    from tests.scales._latent_generator_fixtures import (
         GRID,
         HP,
         NET,

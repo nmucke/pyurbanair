@@ -118,7 +118,8 @@ import yaml
 from evaluation.scores import wasserstein2
 from evaluation.turbulence import SPECTRAL_BANDS, band_energy_ratio, statistic_rmse
 from neural_surrogate_baselines import diagnostics
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
+from scales.checkpoint import load_checkpoint_config
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 
@@ -150,9 +151,7 @@ def run(run_dir: pathlib.Path, overrides: list[str] | None = None) -> None:
     cfg = comparison_config(run_dir, overrides)
     models = yaml.safe_load((run_dir / "models.yaml").read_text())
     labels = list(models)
-    train_cfg = OmegaConf.load(
-        pathlib.Path(models[labels[0]]["model_dir"]) / "config.yaml"
-    )
+    train_cfg = load_checkpoint_config(pathlib.Path(models[labels[0]]["model_dir"]))
     assert isinstance(train_cfg, DictConfig)
     data = open_dataset(train_cfg, cfg.data_dir, cfg.split, sdf_features="none")
     samples = [int(s) for s in cfg.sample_indices]  # set by run_models.py

@@ -40,8 +40,8 @@ import hydra
 import numpy as np
 import torch
 from matplotlib import pyplot as plt
-from neural_surrogates import generator_evaluation as ge
 from omegaconf import DictConfig
+from scales import generator_evaluation as ge
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 

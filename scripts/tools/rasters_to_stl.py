@@ -23,7 +23,7 @@ extruded to a closed box from z = 0 to its height. By default the boxes are
 boolean-unioned (via ``manifold3d``) into a single **watertight manifold** per
 city: the union deletes the coincident interior walls between abutting
 buildings, so ray-based ``trimesh.mesh.contains`` -- and hence
-``neural_surrogates.geometry.stl_to_fluid_mask`` -- voxelises the geometry
+``scales.geometry.stl_to_fluid_mask`` -- voxelises the geometry
 exactly. Stepped / variable-height / courtyard footprints are represented
 exactly. No separate ground sheet is added (an open sheet would spoil the
 manifold; the floor is the z=0 boundary condition, and building undersides

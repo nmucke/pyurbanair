@@ -27,7 +27,7 @@ command when there is no terminal to ask in.
 
 Prepare the selected backend using its maintained reference:
 [LBM](pylbm.md), [uDALES](pyudales.md), [PALM](pypalm.md), or
-[neural surrogates](neural_surrogates.md). `--check` is read-only: it does not
+[SCALES](scales.md). `--check` is read-only: it does not
 compile, fetch source, or prove that a solver runs. A trained surrogate export
 and its referenced metadata are supplied separately. No LLM API key is needed.
 

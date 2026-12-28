@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+authors = [{name = "Nikolaj T. Mücke", email = "nmucke@gmail.com"}]
+dependencies = [
+    "numpy>=2.3.5,<3",
+    "xarray>=2025.12.0,<2026",
+    "netcdf4>=1.7.3,<2",
+    "torch>=2.4,<3",
+    "omegaconf>=2.3,<3",
+    "tqdm>=4.67,<5",
+]
+name = "scales"
+requires-python = ">= 3.12,<3.13"
+version = "0.1.0"
+
+[project.optional-dependencies]
+# LoRA fine-tuning (scales.finetuning). peft>=0.11 ships the lora.Conv3d layer;
+# imported lazily inside finetuning/ so the base package import stays light.
+#
+# Intentionally declared in TWO places: this extra is for standalone
+# `pip install scales[finetuning]`, while the pixi dev/cuda environments pull
+# peft in unconditionally via the `scales` feature (root pyproject.toml).
+finetuning = ["peft>=0.11"]
+# Autoencoder runtime deps (scales.Autoencoder). The upstream `tadpole` package
+# is NOT a dependency: only the autoencoder subtree is vendored under
+# architectures/_tadpole/ (upstream pulls in torchfsm -> vape4d). These deps are
+# imported lazily inside Autoencoder so the base package import stays light.
+autoencoder = ["diffusers", "timm", "einops"]
+
+[tool.pixi.workspace]
+preview = ["pixi-build"]
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[tool.pixi.package.build]
+backend = {name = "pixi-build-python", version = "*", channel = "https://prefix.dev/conda-forge" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scales"]
+
+# No conda pytorch here: torch is resolved from PyPI (see [project]
+# dependencies). The workspace pins the wheel variant per environment
+# (+cpu / +cu126); a conda pytorch would pin pypi torch to the conda
+# version and conflict with those variants.
+[tool.pixi.dependencies]
+xarray = ">=2025.12.0,<2026"
+netcdf4 = ">=1.7.3,<2"
+numpy = ">=2.3.5,<3"
+
+[tool.pixi.pypi-dependencies]
+scales = { path = ".", editable = true }
+pyurbanair = { path = "../..", editable = true }
+evaluation = { path = "../evaluation", editable = true }

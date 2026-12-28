@@ -72,7 +72,8 @@ from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, MaxNLocator, NullFormatter, StrMethodFormatter
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
+from scales.checkpoint import load_checkpoint_config
 from scipy import ndimage
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
@@ -1050,7 +1051,7 @@ def _load_sample(
             start, sample = int(ds.attrs["start"]), int(ds.attrs["sample"])
             z, y, x = (ds[d].values.astype(float) for d in ("z", "y", "x"))
     first = next(iter(models))
-    train_cfg = OmegaConf.load(pathlib.Path(models[first]["model_dir"]) / "config.yaml")
+    train_cfg = load_checkpoint_config(pathlib.Path(models[first]["model_dir"]))
     assert isinstance(train_cfg, DictConfig)
     data = open_dataset(train_cfg, cfg.data_dir, cfg.split, sdf_features="none")
     fluid = data.geometry_for(sample).numpy().astype(bool)

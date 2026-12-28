@@ -803,6 +803,6 @@ original 50-epoch, horizon-5 plan (est.).
 | Checkpoint/resume | `training/base.py` | `trainer.checkpoint_every=1`, `resume: true` |
 | Benchmark tool | `scripts/tools/benchmark_dft_step.py` | – |
 
-Further detail: [neural_surrogates.md](../neural_surrogates.md) (§6, §10, §26–38),
+Further detail: [scales.md](../scales.md) (§6, §10, §26–38),
 [job_scripts.md](../job_scripts.md), and the handover
 [dft_training_speed_handover.md](../plans/dft_training_speed_handover.md).

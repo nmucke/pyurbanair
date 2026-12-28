@@ -216,15 +216,17 @@ example overrides are in [`configs/README.md`](../configs/README.md#neural-surro
 |---|---|---|
 | `generate_data.yaml` | `scripts/surrogate/generate_data.py` | training data; `data.geometry.mode: fixed \| random`, `data.sharding`, its own `time.*` |
 | `training.yaml` | — | shared `trainer`, `optimizer`, `batch_sampler`, `dataloader`, `dataset`, `loss` |
-| `architectures.yaml` | — | every stepper architecture, `<family>_<size>` (`p3d`, `unet_convnext`, `upt`) |
+| `architectures.yaml` | — | baseline stepper architectures, `<family>_<size>` (`p3d`, `unet_convnext`, `upt`; `_target_: neural_surrogate_baselines.*`) |
 | `train_stepper.yaml` | `train.py` | next-step stepper; `'architecture=${architectures.<name>}'` |
-| `train_autoencoder.yaml` | `train.py` | field autoencoder (Tadpole); optional `prechunk` re-chunked data copy |
-| `train_latent_generator.yaml` | `train.py` | flow-matching latent initial-field generator; optional precomputed `latent_cache` |
-| `../latent_generator_architecture/` | — | top-level group of `train_latent_generator.yaml`: one velocity net per file, each with its own default `name` (`latent_generator_architecture=compact_wide_head`; default `compact_h512`; options in [neural_surrogates.md](neural_surrogates.md) §38) |
+| `train_autoencoder.yaml` | `train.py` | SCALES field autoencoder (`scales.Autoencoder`); optional `prechunk` re-chunked data copy |
+| `train_latent_generator.yaml` | `train.py` | flow-matching latent initial-field generator (`scales.SpinupGenerator`); optional precomputed `latent_cache` |
+| `../latent_generator_architecture/` | — | top-level group of `train_latent_generator.yaml`: one velocity net per file, each with its own default `name` (`latent_generator_architecture=compact_wide_head`; default `compact_h512`; options in [scales.md](scales.md)) |
 | `train_dft.yaml` | `train.py` | pretrained autoencoder -> stepper (DFT); optional whole-frame `prechunk` copy |
+| `finetune_dft.yaml` | `train.py` | fine-tune a trained DFT stepper on new data |
 | `finetune_stepper.yaml` | `train.py` | fine-tune a pretrained stepper, `method: full \| lora` |
 | `continue_dft.yaml` | `train.py` | continue a trained DFT (`pretrained_dir`) with fresh LoRA adapters, e.g. with `trainer.rollout_loss: sum` |
 | `finetune_latent_generator.yaml` | `train.py` | fine-tune a trained latent generator (`pretrained_dir`) on new data, `method: full \| lora` |
+| `baselines/` | `train.py` | published baseline configs and `architectures.yaml` (see [neural_surrogate_baselines.md](neural_surrogate_baselines.md)) |
 | `eval.yaml` | `evaluate_*.py`, `compare_autoencoders.py`, `compare_latent_generator_ensembles.py` | blocks `stepper` (one or several `models`), `autoencoder`, `autoencoder_compare`, `latent_generator`, `latent_generator_ensemble`, `latent_generator_ensemble_compare` |
 
 Each training config loads `training.yaml` and overrides only what differs.
@@ -355,7 +357,7 @@ Both read window files one member at a time, so multi-GB runs fit in memory.
 | `compare_latent_generator_ensembles.py` | `surrogate/eval` block `latent_generator_ensemble_compare` | cross-model table, figures and paired differences of those outputs (CPU) |
 
 `scripts/utils/eval_common.py` holds the loading and slice-figure helpers shared by the
-evaluation scripts and `scripts/surrogate_comparison/`. See [neural_surrogates.md](neural_surrogates.md) for the
+evaluation scripts and `scripts/surrogate_comparison/`. See [scales.md](scales.md) for the
 library side.
 
 ### 2.3b Surrogate comparison (`scripts/surrogate_comparison/`)
@@ -367,7 +369,7 @@ docstring lists every metric and figure.
 
 | Script | Input | Output |
 |---|---|---|
-| `run_models.py` | `configs/comparison.yaml`: `models`, `split`, `sample_indices`, `max_steps`, `inlet_turbulence` (uDALES inlet forcing added to every predicted frame, or with `apply: input` only to the frame fed back; `mode: replace` puts it in place of the model's own fluctuations about its y-mean (keeping its y-mean), blending back to the model's field over `ramp_width` columns; off by default; [neural_surrogates.md](neural_surrogates.md) §11), `periodic_y` (circular y padding at inference for y-periodic domains, off by default; recorded in `models.yaml` and the rollouts' attrs; §11). Both apply to every model; a `models` entry `{dir: <folder>, label: <name>, inlet_turbulence: {...}, periodic_y: ...}` overrides them for that model only (`label` names its rollouts; one folder may be listed twice with different labels) | the run dir: `config.yaml`, `models.yaml` (history length, parameter count, inference s/step), `rollouts/<model>/sample_NNNN.nc` |
+| `run_models.py` | `configs/comparison.yaml`: `models`, `split`, `sample_indices`, `max_steps`, `inlet_turbulence` (uDALES inlet forcing added to every predicted frame, or with `apply: input` only to the frame fed back; `mode: replace` puts it in place of the model's own fluctuations about its y-mean (keeping its y-mean), blending back to the model's field over `ramp_width` columns; off by default; [scales.md](scales.md) §11), `periodic_y` (circular y padding at inference for y-periodic domains, off by default; recorded in `models.yaml` and the rollouts' attrs; §11). Both apply to every model; a `models` entry `{dir: <folder>, label: <name>, inlet_turbulence: {...}, periodic_y: ...}` overrides them for that model only (`label` names its rollouts; one folder may be listed twice with different labels) | the run dir: `config.yaml`, `models.yaml` (history length, parameter count, inference s/step), `rollouts/<model>/sample_NNNN.nc` |
 | `compute_metrics.py <run dir> [key=value ...]` | the run dir; the truth is read from the corpus again | `metrics.yaml` (scalars per source, mean and per sample, and the reference scales) and `metrics.nc` (curves against lead time, spectra, PDFs, profiles) |
 | `visualize_comparison.py <run dir> [key=value ...]` | the run dir (run `compute_metrics.py` first) | the paper figures, PDF and PNG: error growth, ACC, vorticity, TKE / divergence / integral length, pedestrian level, spectra and their ratio map, fluctuation PDFs, profiles, station profiles, horizontal and vertical slices, window statistics, window TKE at `figures.tke_heights` (in units of H); `animation_speed.mp4` and one `animation_tke_z<h>H.mp4` per height |
 | `make_tables.py <run dir> [key=value ...]` | the run dir (run `compute_metrics.py` first) | `table_{accuracy,physics,cost}.tex` (booktabs, best model in bold, ready to `\input`) and `.csv` |

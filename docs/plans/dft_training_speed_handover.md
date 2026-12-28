@@ -78,7 +78,7 @@ a worktree.
 ## Goal (unchanged)
 
 Train the DFT stepper (`configs/surrogate/train_dft.yaml`, `task: dft`, §31-33
-of [neural_surrogates.md](../neural_surrogates.md)) on the realistic uDALES
+of [scales.md](../scales.md)) on the realistic uDALES
 corpus from `tadpole_ae_b_realistic`: effective batch 8; pushforward up to 4
 steps with gradients through the last **2** (`grad_unroll_steps: 2`, keep);
 LoRA rank 32 (keep); as fast as possible without running near the memory limit.

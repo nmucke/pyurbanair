@@ -51,9 +51,11 @@ def load_model(
     """A trained model rebuilt from `config.yaml` + `weights.pt`, in eval mode.
 
     `periodic_y` makes it y-periodic at inference
-    (neural_surrogates.periodic.make_periodic_y)."""
+    (scales.periodic.make_periodic_y)."""
+    from scales.checkpoint import load_checkpoint_config
+
     model_dir = pathlib.Path(model_dir)
-    cfg = OmegaConf.load(model_dir / "config.yaml")
+    cfg = load_checkpoint_config(model_dir)
     assert isinstance(cfg, DictConfig)
     if cfg.dataset.get("param_vars") is not None:  # steppers and the generator
         arch_kwargs.setdefault("n_params", len(cfg.dataset.param_vars))
@@ -62,7 +64,7 @@ def load_model(
     )
     model.load_state_dict(torch.load(model_dir / "weights.pt", map_location="cpu"))
     if periodic_y:
-        from neural_surrogates.periodic import make_periodic_y
+        from scales.periodic import make_periodic_y
 
         model = make_periodic_y(model)
     return model.to(dev).eval(), cfg
@@ -72,6 +74,9 @@ def open_dataset(
     train_cfg: DictConfig, data_dir: str | None, split: str, **overrides: Any
 ) -> Any:
     """The model's training dataset class on `split` (of `data_dir`, if given)."""
+    from scales.checkpoint import migrate_checkpoint_config
+
+    train_cfg = migrate_checkpoint_config(train_cfg)
     if data_dir is not None:
         overrides["root_dir"] = data_dir
     dtype = getattr(torch, train_cfg.dataset.dtype)
@@ -148,7 +153,7 @@ def encoded_latent_moments(
 ) -> list[dict]:
     """Token moments (`generator_evaluation.latent_moments`) of the normalised
     state latents the frozen encoder gives `fields`, one dict per batch."""
-    from neural_surrogates import generator_evaluation as ge
+    from scales import generator_evaluation as ge
 
     out = []
     for start in range(0, len(fields), batch):
@@ -187,7 +192,7 @@ def generator_samples(
     if given, maps further (spatial mode, halo size) decodes to lists that get
     the same sampled latents decoded that way, one array per batch (the flow
     is sampled once for all decodes)."""
-    from neural_surrogates import generator_evaluation as ge
+    from scales import generator_evaluation as ge
 
     generator = (
         None
@@ -237,7 +242,7 @@ def inlet_turbulence(settings: Any, dataset: Any, traj: int) -> Any:
     fluctuations by it."""
     if not settings.enabled:
         return None
-    from neural_surrogates.inlet_turbulence import InletTurbulence
+    from scales.inlet_turbulence import InletTurbulence
 
     seed = None if settings.seed is None else int(settings.seed)
     return InletTurbulence.from_dataset(

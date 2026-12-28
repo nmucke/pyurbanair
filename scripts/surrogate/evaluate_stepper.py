@@ -24,7 +24,7 @@ Outputs, in `stepper.output_dir`:
   rollout.mp4          truth, prediction and error over time (if `animate`)
 
 Top-level `inlet_turbulence.enabled` adds uDALES' inlet turbulence to every
-predicted frame (neural_surrogates.inlet_turbulence.InletTurbulence; the
+predicted frame (scales.inlet_turbulence.InletTurbulence; the
 corpus must have been generated with it); `rollout_seconds` includes it.
 `inlet_turbulence.apply: input` adds it only to the frame fed back to the
 model, u_t = F(u_{t-1} + forcing), and stores the model's own output.
@@ -34,7 +34,7 @@ fluctuations about its y-mean, blending back over the last `ramp_width` columns
 metrics.csv.
 Top-level `periodic_y` makes every model y-periodic at inference (circular y
 padding in its convolutions, y-periodic SDF features:
-neural_surrogates.periodic.make_periodic_y) and adds a `periodic_y` column
+scales.periodic.make_periodic_y) and adds a `periodic_y` column
 (1) to metrics.csv.
 """
 

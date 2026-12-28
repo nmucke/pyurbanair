@@ -33,8 +33,8 @@ lora:
   alpha: 64
   dropout: 0.0
   # dft.encoder / dft.decoder and the subnetwork's transformer Linears (not
-  # its param/geometry FiLM heads); tadpole_encdec: encoder/decoder only.
-  target_preset: tadpole_encdec+subnetwork
+  # its param/geometry FiLM heads); encdec: encoder/decoder only.
+  target_preset: encdec+subnetwork
   target_modules: null
   modules_to_save: []
   fused_forward: true  # one call with the merged weight W + s*B@A (same function, faster)
@@ -57,7 +57,7 @@ paths:
   data_dir: ${paths.training_data_dir}/pyudales_barcelona_finetune
 
 trainer:
-  _target_: neural_surrogates.Trainer
+  _target_: scales.Trainer
   num_epochs: 30
   patience: 10
   compile_dynamic: null
@@ -83,7 +83,7 @@ trainer:
   grad_unroll_steps: ${dataset.pushforward_steps}
   # Which rollout steps the loss supervises: final (the last one only) or sum
   # (the mean of every step's loss; needs dataset._target_:
-  # neural_surrogates.RolloutTransitionDataset). Validation always uses final.
+  # scales.RolloutTransitionDataset). Validation always uses final.
   rollout_loss: final
   # An optimizer step per 8 samples (micro-batches of batch_sampler.batch_size).
   grad_accum_samples: 8
@@ -99,11 +99,11 @@ batch_sampler:
 dataloader:
   num_workers: 16
   collate_fn:
-    _target_: neural_surrogates.datasets.transition.transition_collate
+    _target_: scales.datasets.transition.transition_collate
     _partial_: true
 
 dataset:
-  _target_: neural_surrogates.TransitionDataset
+  _target_: scales.TransitionDataset
   # null: take these from the pretrained model.
   param_vars: null
   num_history_steps: null

@@ -5,7 +5,7 @@ defaults:
 name: dft_finetuned
 pretrained_dir: ${paths.weights_dir}/dft
 lora:
-  target_preset: tadpole_encdec+subnetwork
+  target_preset: encdec+subnetwork
   fused_forward: false
 trainable_modules:
   - skip_mixing

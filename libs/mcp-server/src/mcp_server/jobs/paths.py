@@ -76,9 +76,9 @@ def bind_job_paths(
                     raise ValueError(
                         "model.forward_model.experiment_name must be a plain name"
                     )
-        if backend in {"pylbm", "pyudales", "pypalm", "neural_surrogates"} and (
+        if backend in {"pylbm", "pyudales", "pypalm", "scales"} and (
             target.endswith("EnsembleForwardModel")
-            or target.endswith("NeuralSurrogateForwardModel")
+            or target.endswith("ScalesForwardModel")
         ):
             base = owned_path(scratch, label)
             if target.endswith("EnsembleForwardModel"):

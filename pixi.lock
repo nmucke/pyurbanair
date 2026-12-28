@@ -809,10 +809,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://download-r2.pytorch.org/whl/cu126/torch-2.12.1%2Bcu126-cp312-cp312-manylinux_2_28_x86_64.whl
       - pypi: https://download-r2.pytorch.org/whl/cu126/torchvision-0.27.1%2Bcu126-cp312-cp312-manylinux_2_28_x86_64.whl
@@ -1524,10 +1524,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://files.pythonhosted.org/packages/02/2d/0fe2a461197c69c5cd926a47d5eea16529ce0dc191709b1412659a1f9c99/p3d_surrogate-0.0.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
@@ -1859,10 +1859,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://files.pythonhosted.org/packages/02/2d/0fe2a461197c69c5cd926a47d5eea16529ce0dc191709b1412659a1f9c99/p3d_surrogate-0.0.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
@@ -2206,10 +2206,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://download-r2.pytorch.org/whl/cpu/torch-2.12.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
       - pypi: https://download-r2.pytorch.org/whl/cpu/torchvision-0.27.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
@@ -2526,10 +2526,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://files.pythonhosted.org/packages/02/2d/0fe2a461197c69c5cd926a47d5eea16529ce0dc191709b1412659a1f9c99/p3d_surrogate-0.0.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
@@ -3892,10 +3892,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://download-r2.pytorch.org/whl/cpu/torch-2.12.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
       - pypi: https://download-r2.pytorch.org/whl/cpu/torchvision-0.27.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl
@@ -4212,10 +4212,10 @@ environments:
       - pypi: ./libs/data-assimilation
       - pypi: ./libs/evaluation
       - pypi: ./libs/neural-surrogate-baselines
-      - pypi: ./libs/neural-surrogates
       - pypi: ./libs/pylbm
       - pypi: ./libs/pypalm
       - pypi: ./libs/pyudales
+      - pypi: ./libs/scales
       - pypi: ./libs/visualization
       - pypi: https://files.pythonhosted.org/packages/02/2d/0fe2a461197c69c5cd926a47d5eea16529ce0dc191709b1412659a1f9c99/p3d_surrogate-0.0.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl
@@ -18301,21 +18301,11 @@ packages:
   requires_dist:
   - numpy>=2.3.5,<3
   - torch>=2.4,<3
-  - neural-surrogates
+  - scales
   - microsoft-aurora==2.0.1 ; extra == 'ssrolling'
-  requires_python: '>=3.12,<3.13'
-- pypi: ./libs/neural-surrogates
-  name: neural-surrogates
-  requires_dist:
-  - numpy>=2.3.5,<3
-  - xarray>=2025.12.0,<2026
-  - netcdf4>=1.7.3,<2
-  - torch>=2.4,<3
   - p3d-surrogate>=0.0.4 ; extra == 'p3d'
-  - peft>=0.11 ; extra == 'finetuning'
-  - diffusers ; extra == 'tadpole'
-  - timm ; extra == 'tadpole'
-  - einops ; extra == 'tadpole'
+  - kappamodules>=0.1.112 ; extra == 'upt'
+  - einops>=0.7 ; extra == 'upt'
   requires_python: '>=3.12,<3.13'
 - pypi: ./libs/pycity4cfd
   name: pycity4cfd
@@ -18350,6 +18340,20 @@ packages:
   - tqdm>=4.67.1,<5
   - trimesh>=4.0.0,<5
   - dask>=2025.1,<2027
+  requires_python: '>=3.12,<3.13'
+- pypi: ./libs/scales
+  name: scales
+  requires_dist:
+  - numpy>=2.3.5,<3
+  - xarray>=2025.12.0,<2026
+  - netcdf4>=1.7.3,<2
+  - torch>=2.4,<3
+  - omegaconf>=2.3,<3
+  - tqdm>=4.67,<5
+  - peft>=0.11 ; extra == 'finetuning'
+  - diffusers ; extra == 'autoencoder'
+  - timm ; extra == 'autoencoder'
+  - einops ; extra == 'autoencoder'
   requires_python: '>=3.12,<3.13'
 - pypi: ./libs/user-interface
   name: user-interface

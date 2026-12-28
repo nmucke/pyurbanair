@@ -31,7 +31,7 @@ def test_packaging_and_backend_free_discovery(tmp_path: pathlib.Path) -> None:
 import json, sys
 from mcp_server.tools import Tools
 capabilities = Tools(sys.argv[1], sys.argv[2]).get_capabilities()
-assert not {'jax','torch','pylbm','pypalm','pyudales','neural_surrogates'} & sys.modules.keys()
+assert not {'jax','torch','pylbm','pypalm','pyudales','scales','neural_surrogates'} & sys.modules.keys()
 print(json.dumps(capabilities))
 """
     process = subprocess.run(

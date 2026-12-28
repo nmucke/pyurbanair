@@ -5,7 +5,7 @@ Each task builds the train/val datasets and the model, and returns them in a
 before and after fitting. `TASKS` maps a config's `task` to its builder:
 
   stepper           a next-step model from `architecture`
-  autoencoder       the field autoencoder (+ optional discriminator)
+  autoencoder       the field autoencoder
   latent_generator  a flow-matching generator on a frozen autoencoder; from a
                     trained one's weights with `pretrained_dir` (a fine-tune,
                     trained fully or through LoRA like finetune_stepper)
@@ -27,25 +27,26 @@ import numpy as np
 import torch
 import xarray
 from hydra.utils import instantiate
-from neural_surrogates.datasets.latent_cache import (
+from omegaconf import DictConfig, OmegaConf
+from scales.checkpoint import load_checkpoint_config
+from scales.datasets.latent_cache import (
     LatentCacheDataset,
     load_latent_second_moment,
     load_latent_stats,
     prepare_latent_cache,
 )
-from neural_surrogates.finetuning import (
+from scales.finetuning import (
     inject_lora,
     merge_to_state_dict,
     resolve_target_modules,
     save_adapter,
 )
-from neural_surrogates.generative_spinup import geometry_fingerprint
-from neural_surrogates.training.data_utils import (
+from scales.generative_spinup import geometry_fingerprint
+from scales.training.data_utils import (
     build_loader,
     get_normalization_stats,
     get_param_normalization_stats,
 )
-from omegaconf import DictConfig, OmegaConf
 
 
 @dataclasses.dataclass
@@ -91,27 +92,6 @@ def _autoencoder(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
         "kl_weight": weights.kl_weight,
         "geometry_recon_weight": weights.geometry_recon_weight,
     }
-    if cfg.discriminator is not None:
-        # An adversarial term: the critic gets its own optimizer instance.
-        branch = getattr(model, "geometry_branch", None) is not None
-        discriminator = instantiate(
-            cfg.discriminator,
-            size=cfg.discriminator.get("size", cfg.architecture.size),
-            n_state_channels=model.n_state_channels,
-            encode_geometry=model.encode_geometry or branch,
-            sdf_features="none" if branch else model.sdf_feature_mode,
-        )
-        kwargs.update(
-            discriminator=discriminator,
-            disc_optimizer=instantiate(
-                cfg.optimizer, params=discriminator.parameters()
-            ),
-            adv_weight=weights.adv_weight,
-            adv_start_step=weights.adv_start_step,
-            adv_ramp_steps=weights.adv_ramp_steps,
-            adaptive_adv_weight=weights.adaptive_adv_weight,
-            disc_recon_threshold=weights.disc_recon_threshold,
-        )
 
     def export_encoder_decoder(trainer: Any) -> None:
         # Separate files the latent generator and the DFT stepper load, cut
@@ -170,7 +150,7 @@ def _latent_generator(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
     generator = _generator_block(cfg, model, train, ae_dir)
     if cfg.get("pretrained_dir") is not None:
         # A fine-tune was also trained on its pretrained generator's geometries.
-        pretrained = OmegaConf.load(pathlib.Path(cfg.pretrained_dir) / "config.yaml")
+        pretrained = load_checkpoint_config(pathlib.Path(cfg.pretrained_dir))
         supported = generator["physical_schema"]["supported_geometries"]
         seen = {json.dumps(g, sort_keys=True) for g in supported}
         old = OmegaConf.to_container(
@@ -235,7 +215,7 @@ def _latent_generator(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
 
 def _dft(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
     ae_dir = pathlib.Path(cfg.pretrained_dir)
-    _inherit_dataset(cfg, OmegaConf.load(ae_dir / "config.yaml"))
+    _inherit_dataset(cfg, load_checkpoint_config(ae_dir))
     train, val, source = _prechunked_datasets(cfg)
     cfg.architecture.pretrained_ae_dir = str(ae_dir)
     # Keep the autoencoder's state normalization unless asked to recompute it.
@@ -267,7 +247,7 @@ def prepare_latents(cfg: DictConfig) -> str | None:
 
 def _finetune_stepper(cfg: DictConfig, out_dir: pathlib.Path) -> Setup:
     pretrained_dir = pathlib.Path(cfg.pretrained_dir)
-    pretrained = OmegaConf.load(pretrained_dir / "config.yaml")
+    pretrained = load_checkpoint_config(pretrained_dir)
     _inherit_dataset(cfg, pretrained)
     cfg.architecture = _merge_non_null(pretrained.architecture, cfg.get("architecture"))
     train, val, source = _prechunked_datasets(cfg)
@@ -318,7 +298,7 @@ def prechunked_root(cfg: DictConfig) -> str | None:
     prechunk = cfg.get("prechunk")
     if prechunk is None or prechunk.output_root is None:
         return None
-    from neural_surrogates.datasets.rechunk import prepare_rechunked_dataset
+    from scales.datasets.rechunk import prepare_rechunked_dataset
 
     kwargs: dict[str, Any] = {"spatial_chunks": prechunk.spatial_chunks}
     max_buffer_mb = prechunk.get("max_buffer_mb")
@@ -341,10 +321,10 @@ def _latent_generator_inputs(cfg: DictConfig) -> tuple[Any, Any, Any]:
     With a `pretrained_dir` (a trained generator) its architecture and weights,
     param normalization included, are the starting point (a fine-tune)."""
     ae_dir = pathlib.Path(cfg.autoencoder_dir)
-    ae = OmegaConf.load(ae_dir / "config.yaml")
+    ae = load_checkpoint_config(ae_dir)
     pretrained_dir = cfg.get("pretrained_dir")
     if pretrained_dir is not None:
-        pretrained = OmegaConf.load(pathlib.Path(pretrained_dir) / "config.yaml")
+        pretrained = load_checkpoint_config(pathlib.Path(pretrained_dir))
         cfg.architecture = pretrained.architecture
         # Rebuilt from autoencoder_dir (passed below), not the saved kwargs.
         cfg.architecture.update(skip_pretrained_load=False, ae_kwargs=None)

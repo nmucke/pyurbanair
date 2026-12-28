@@ -11,7 +11,7 @@ task: dft
 name: dft_s
 pretrained_dir: ${paths.weights_dir}/tadpole_ae_s
 architecture:
-  _target_: neural_surrogates.TadpoleTimeStepper
+  _target_: scales.TimeStepper
   size: S
   spatial_mode: global
   halo_size: 16
@@ -46,13 +46,13 @@ lora:
   rank: 32
   alpha: 64
   dropout: 0.0
-  target_preset: tadpole_encdec
+  target_preset: encdec
   target_modules: null
   modules_to_save: []
   fused_forward: false  # true: one call with the merged weight W + s*B@A (same function, faster)
 recompute_normalization: false
 trainer:
-  _target_: neural_surrogates.Trainer
+  _target_: scales.Trainer
   num_epochs: 50
   patience: 10
   compile_dynamic: null
@@ -62,7 +62,7 @@ trainer:
   grad_unroll_steps: 2
   # Which rollout steps the loss supervises: final (the last one only) or sum
   # (the mean of every step's loss; needs dataset._target_:
-  # neural_surrogates.RolloutTransitionDataset). Validation always uses final.
+  # scales.RolloutTransitionDataset). Validation always uses final.
   rollout_loss: final
 optimizer:
   lr: 5.0e-4
@@ -73,10 +73,10 @@ batch_sampler:
 dataloader:
   num_workers: 16
   collate_fn:
-    _target_: neural_surrogates.datasets.transition.transition_collate
+    _target_: scales.datasets.transition.transition_collate
     _partial_: true
 dataset:
-  _target_: neural_surrogates.TransitionDataset
+  _target_: scales.TransitionDataset
   param_vars: null
   num_history_steps: null
   pushforward_steps: 5

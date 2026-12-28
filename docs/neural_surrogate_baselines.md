@@ -1,38 +1,45 @@
 # Neural-surrogate baselines
 
-Re-implementations of published urban-flow surrogates, trained on the same
-corpora and at the same Δt as our steppers, so the comparison is fair. The
+Re-implementations of published urban-flow surrogates and moved baseline
+architectures (`P3D`, `UNetConvNeXt`, `UPT`), trained on the same
+corpora and at the same Δt as SCALES, so comparisons are fair. The
 library is
 [libs/neural-surrogate-baselines](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/)
 (import `neural_surrogate_baselines`), installed by the pixi `baselines`
-feature. Read [neural_surrogates.md](neural_surrogates.md) first: the baselines
+feature (which installs all baseline runtime deps: `microsoft-aurora`,
+`p3d-surrogate`, and `kappamodules`; standalone pip installs can opt into
+extras `[ssrolling]`, `[p3d]`, and `[upt]`). Read [scales.md](scales.md) first: the baselines
 use its datasets, trainer, scripts and forward model unchanged.
 
-| Baseline | Papers | Classes |
+| Baseline | Papers / source | Classes |
 |---|---|---|
 | **Local-FNO** | Qin et al., *Build. Environ.* 273, 112668 (2025), arXiv:2411.11348 | `LocalFNOStepper`, `LocalFNOTrainer` |
 | **SSRollingUrbanNet** (and 3DSwinUrbanNet) | Park et al., *Phys. Fluids* 38, 045136 and Park & Lee, 085167 (2026) | `SSRollingUrbanNet`, `RolloutTrainer`, `RolloutTransitionDataset` |
+| **P3D** | Holzschuh et al., ICLR 2026 (`tum-pbs/P3D`) | `P3D` (`neural_surrogate_baselines.P3D`) |
+| **UNetConvNeXt** | 3D ConvNeXt U-Net with FiLM conditioning | `UNetConvNeXt` (`neural_surrogate_baselines.UNetConvNeXt`) |
+| **UPT** | Alkin et al., Universal Physics Transformer (vendored `_upt/`) | `UPT` (`neural_surrogate_baselines.UPT`) |
 
 The plan and the assessments behind these choices are in
 [plans/neural_surrogate_baselines.md](plans/neural_surrogate_baselines.md).
 
 ## 1. How they plug in
 
-Both models satisfy the stepper contract
+Both `Local-FNO` and `SSRollingUrbanNet` satisfy the stepper contract
 `forward(state (B, H·C, nz, ny, nx), params (B, P), geometry, geom_features=None) -> (B, C, nz, ny, nx)`,
-expose `num_history_steps`, `n_state_channels`, `set_normalization` and
-`domain_flexible = True`. So, with no change to our code:
+expose `num_history_steps`, `n_state_channels`, `set_normalization`, and
+include `domain_flexible = True`. So, with no change to our code:
 
 - [scripts/surrogate/train.py](../scripts/surrogate/train.py) trains them from
   the configs in [configs/surrogate/baselines/](../configs/surrogate/baselines/).
   These compose [configs/surrogate/training.yaml](../configs/surrogate/training.yaml),
   so data, splits, dataloader and paths are the ones our steppers use.
 - `eval_common.load_model`, `evaluate_stepper.py` and
-  `NeuralSurrogateForwardModel` (forward runs and data assimilation) rebuild and
-  roll them out from `config.yaml` + `weights.pt`.
+  `ScalesForwardModel` (forward runs and data assimilation) rebuild and
+  roll them out from `config.yaml` + `weights.pt` (legacy `neural_surrogates.*`
+  targets are migrated automatically by `scales.checkpoint.load_checkpoint_config`).
 
 Each paper's training recipe is a trainer subclass of
-`neural_surrogates.training.base.BaseTraining`.
+`scales.training.base.BaseTraining`.
 
 **Overrides.** A config's `architecture` is an interpolation
 (`${baseline_architectures.<name>}`), so `architecture.<key>=...` fails on the
@@ -64,7 +71,7 @@ realistic-size grids need, every weight or, with a first argument
 SSRollingUrbanNet t−1…t+K; Local-FNO's patches are cut on the GPU). From a
 corpus stored in large zlib time chunks that is decompression-bound (on
 DelftBlue ~1.7 s CPU for 3 frames); a whole-frame copy (`prechunk`, see
-[neural_surrogates.md](neural_surrogates.md) §29) costs ~0.1 s CPU per frame
+[scales.md](scales.md) §29) costs ~0.1 s CPU per frame
 and mostly waits on the file system, which more workers overlap (the configs
 use `num_workers: 16`). pyudales_idealized is stored uncompressed and
 contiguous, so it needs no copy: training there is compute-bound. Pass
@@ -82,7 +89,7 @@ with the others below.
 `training.py`.
 
 **Model** (their §2.4):
-- **Input:** the two latest frames, the SDF of the buildings (`sdf.sdf_features`
+- **Input:** the two latest frames, the SDF of the buildings (`scales.sdf.sdf_features`
   on the whole domain, mode `sdf`), and the parameters as constant channels.
 - **Network:** pointwise-MLP lifting, `n_layers` Fourier layers
   `v <- σ(M(K v) + W v + b + v)`, pointwise-MLP projection. Width 36, modes
@@ -120,7 +127,7 @@ MLPs; z-score normalisation; Li et al.'s `rfftn` corner-block layout for the
 modes; how domain edges are filled.
 
 **Gotcha:** the spectral weights are stored as real `(..., 2)` tensors and
-viewed as complex at use. `NeuralSurrogateForwardModel` casts the model with
+viewed as complex at use. `ScalesForwardModel` casts the model with
 `.to(dtype)`, which turns complex parameters real and drops their imaginary
 part.
 
@@ -128,8 +135,8 @@ part.
 
 [ssrolling/](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/ssrolling/):
 `aurora_adapter.py` (`UrbanAurora`, the backbone), `ssgen.py`, `model.py`,
-`training.py`; plus `RolloutTransitionDataset`, which lives in neural_surrogates
-([transition.py](../libs/neural-surrogates/src/neural_surrogates/datasets/transition.py),
+`training.py`; plus `RolloutTransitionDataset`, which lives in `scales`
+([transition.py](../libs/scales/src/scales/datasets/transition.py),
 also used by `Trainer`'s `rollout_loss: sum`) and is re-exported here.
 
 **3DSwinUrbanNet is Microsoft Aurora.** Paper 1 §II B says it is
@@ -235,7 +242,32 @@ epoch, and its validation loss was still falling after 120 epochs (12 h).
 initialisation the inflow parameters have no effect until training moves those
 weights.
 
-## 4. Comparing models
+## 4. Moved baseline architectures (P3D, UNetConvNeXt, UPT)
+
+Three general-purpose stepper architectures previously under `libs/neural-surrogates`
+now live in `libs/neural-surrogate-baselines`. Their `_target_` paths are
+`neural_surrogate_baselines.{P3D,UNetConvNeXt,UPT}`, and their size presets
+(`p3d_*`, `unet_convnext_*`, `upt_*`) live in
+[configs/surrogate/architectures.yaml](../configs/surrogate/architectures.yaml).
+All three satisfy the `forward` / `num_history_steps` / `n_state_channels` /
+`set_normalization` contract (without `domain_flexible = True`) and are trained via
+`scripts/surrogate/train.py --config-name surrogate/train_stepper`.
+
+- **P3D** ([p3d.py](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/p3d.py)) —
+  wraps upstream `p3d_surrogate` (`P3D_S`/`B`/`L`, hierarchical 3D conv + windowed
+  attention) with optional SDF features (`sdf_features: none|sdf|grad|both`),
+  native adaLN or channel parameter conditioning, and padding/cropping to
+  multiples of 16.
+- **UNetConvNeXt** ([unet_convnext.py](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/unet_convnext.py)) —
+  3D ConvNeXt U-Net with optional separable depthwise convolutions, FiLM or bias
+  parameter conditioning, `normalize`, and `residual` prediction.
+- **UPT** ([upt.py](../libs/neural-surrogate-baselines/src/neural_surrogate_baselines/upt.py)) —
+  Universal Physics Transformer treating fluid cells as a point cloud pooled
+  onto supernodes, using the vendored `_upt/` building blocks (derived from
+  `upt-tutorial` + `KappaModules`, MIT; see `_upt/LICENSE`). `normalize=True`
+  and `predict_residual=True` are load-bearing.
+
+## 5. Comparing models
 
 `workflows/compare_surrogates.sh` (scripts in
 [scripts/surrogate_comparison/](../scripts/surrogate_comparison/), config
@@ -252,7 +284,7 @@ the baselines, on the same test trajectories. The metrics and figures are in
   corpus' names) and, where the corpus' `config.yaml` is readable, its output
   frequency must match.
 
-## 5. Tests
+## 6. Tests
 
 `tests/neural_surrogate_baselines/` (CI:
 `.github/workflows/tests-neural-surrogate-baselines.yml`):

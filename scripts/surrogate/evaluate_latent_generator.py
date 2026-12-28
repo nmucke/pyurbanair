@@ -79,9 +79,9 @@ import hydra
 import numpy as np
 import torch
 from matplotlib import pyplot as plt
-from neural_surrogates import generator_evaluation as ge
-from neural_surrogates.architectures.tadpole_latent_flow import SAMPLER_NFE_PER_STEP
 from omegaconf import DictConfig
+from scales import generator_evaluation as ge
+from scales.architectures.spinup_generator import SAMPLER_NFE_PER_STEP
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "utils"))
 
